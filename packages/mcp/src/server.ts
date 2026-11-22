@@ -1,0 +1,138 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { ApiClient, ApiError } from "./api-client.js";
+
+const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
+const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
+const TIME_DESC = 'Only show trains from this time on, "HH:mm". Defaults to now when the date is today; pass "00:00" for the whole day.';
+
+function ok(data: unknown): CallToolResult {
+  return { content: [{ type: "text", text: JSON.stringify(data) }] };
+}
+
+function fail(err: unknown): CallToolResult {
+  if (err instanceof ApiError) {
+    const details = err.details ? `\n${JSON.stringify(err.details)}` : "";
+    return { isError: true, content: [{ type: "text", text: `${err.code}: ${err.message}${details}` }] };
+  }
+  return { isError: true, content: [{ type: "text", text: `ERROR: ${err instanceof Error ? err.message : String(err)}` }] };
+}
+
+async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return ok(await fn());
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export function createServer(api: ApiClient): McpServer {
+  const server = new McpServer(
+    { name: "cp-comboios", version: "0.1.0" },
+    {
+      instructions:
+        "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards, " +
+        "and train position/delay/cancellation status. Times are Portugal local time.",
+    },
+  );
+
+  server.registerTool(
+    "find_stations",
+    {
+      title: "Find stations",
+      description: "Search CP stations by (partial) name. Use it to disambiguate names like \"Lisboa\" or \"Porto\" that match several stations.",
+      inputSchema: {
+        query: z.string().min(1).describe("Part of the station name"),
+        limit: z.number().int().min(1).max(50).optional(),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ query, limit }) => run(() => api.get("/stations", { query, limit })),
+  );
+
+  server.registerTool(
+    "search_trains",
+    {
+      title: "Search trains between two stations",
+      description:
+        "Lists trains/journeys from one station to another on a given day (today by default), with departure/arrival times, duration, " +
+        "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). " +
+        "Also tells, per journey, whether a Passe Ferroviário Verde covers it (covered / reservation_required for IC / not_covered). " +
+        "Use returnDate for return-trip options.",
+      inputSchema: {
+        from: z.string().describe(STATION_DESC),
+        to: z.string().describe(STATION_DESC),
+        date: z.string().optional().describe(DATE_DESC),
+        after: z.string().optional().describe(TIME_DESC),
+        returnDate: z.string().optional().describe("Optional return date, same format as date."),
+        passengers: z.number().int().min(1).max(9).optional().describe("Number of adult passengers for price totals (default 1)."),
+        travelClass: z.enum(["1", "2"]).optional().describe("Only price this class (1 = Conforto/1st, 2 = Turística/2nd). Default both."),
+        services: z
+          .array(z.enum(["U", "R", "IR", "IC", "AP", "INT"]))
+          .optional()
+          .describe("Restrict to train types: U urban, R regional, IR interregional, IC Intercidades, AP Alfa Pendular, INT international."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (a) =>
+      run(() =>
+        api.get("/journeys", {
+          from: a.from,
+          to: a.to,
+          date: a.date,
+          after: a.after,
+          returnDate: a.returnDate,
+          passengers: a.passengers,
+          class: a.travelClass,
+          services: a.services?.join(","),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_station_board",
+    {
+      title: "Station departures/arrivals board",
+      description:
+        "Live departures or arrivals board for a station: every train calling there (all services), scheduled vs estimated time, delay, " +
+        "platform and whether it is cancelled / replaced by alternative transport.",
+      inputSchema: {
+        station: z.string().describe(STATION_DESC),
+        direction: z.enum(["departures", "arrivals"]).optional().describe("Default departures."),
+        date: z.string().optional().describe(DATE_DESC),
+        after: z.string().optional().describe(TIME_DESC),
+        limit: z.number().int().min(1).max(200).optional().describe("Max entries (default 30)."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    (a) =>
+      run(() =>
+        api.get(`/stations/${encodeURIComponent(a.station)}/board`, {
+          direction: a.direction,
+          date: a.date,
+          after: a.after,
+          limit: a.limit ?? 30,
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_train_status",
+    {
+      title: "Train status / where is my train",
+      description:
+        "Realtime status of a train by number: NOT_STARTED / IN_TRANSIT / COMPLETED / CANCELLED, current delay, last station passed, next stop, " +
+        "and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
+        "alternative transport such as a bus). `date` is the day the train leaves its origin.",
+      inputSchema: {
+        trainNumber: z.number().int().positive().describe("Train number, e.g. 521"),
+        date: z.string().optional().describe(DATE_DESC),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ trainNumber, date }) => run(() => api.get(`/trains/${trainNumber}`, { date })),
+  );
+
+  return server;
+}

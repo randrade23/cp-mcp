@@ -1,0 +1,155 @@
+import { zValidator } from "@hono/zod-validator";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+import { CpApiError, CpClient } from "./cp/client.js";
+import { AppError, badRequest } from "./lib/errors.js";
+import { isTime, resolveDate } from "./lib/time.js";
+import { JourneyService } from "./services/journeys.js";
+import { RealtimeService } from "./services/realtime.js";
+import { StationDirectory } from "./services/stations.js";
+
+export interface AppDeps {
+  cp?: CpClient;
+  /** Optional shared secret; when set, requests must send `Authorization: Bearer <token>`. */
+  apiToken?: string;
+}
+
+const dateParam = z.string().optional();
+const timeParam = z
+  .string()
+  .refine(isTime, "Expected HH:mm")
+  .optional();
+
+const validationHook = (result: { success: boolean; error?: unknown }, c: Context) => {
+  if (!result.success) {
+    const issues = (result.error as z.ZodError).issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+    return c.json({ error: { code: "VALIDATION_ERROR", message: "Invalid request.", details: { issues } } }, 400);
+  }
+};
+
+function date(input: string | undefined): string {
+  try {
+    return resolveDate(input);
+  } catch (e) {
+    throw badRequest("INVALID_DATE", (e as Error).message);
+  }
+}
+
+export function createApp(deps: AppDeps = {}) {
+  const cp = deps.cp ?? new CpClient();
+  const stations = new StationDirectory(cp);
+  const realtime = new RealtimeService(cp);
+  const journeys = new JourneyService(cp);
+
+  const app = new Hono();
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
+    }
+    if (err instanceof CpApiError) {
+      return c.json({ error: { code: "UPSTREAM_ERROR", message: err.message, details: { cpError: err.code, cpStatus: err.httpStatus } } }, 502);
+    }
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return c.json({ error: { code: "UPSTREAM_TIMEOUT", message: "CP did not answer in time." } }, 504);
+    }
+    console.error(err);
+    return c.json({ error: { code: "INTERNAL", message: "Internal error." } }, 500);
+  });
+
+  app.get("/health", (c) => c.json({ ok: true }));
+
+  if (deps.apiToken) {
+    app.use("*", async (c, next) => {
+      if (c.req.header("authorization") !== `Bearer ${deps.apiToken}`) {
+        return c.json({ error: { code: "UNAUTHORIZED", message: "Missing or invalid bearer token." } }, 401);
+      }
+      await next();
+    });
+  }
+
+  // ---- stations ----
+
+  app.get(
+    "/stations",
+    zValidator("query", z.object({ query: z.string().min(1), limit: z.coerce.number().int().min(1).max(50).default(10) }), validationHook),
+    async (c) => {
+      const { query, limit } = c.req.valid("query");
+      return c.json({ stations: await stations.search(query, limit) });
+    },
+  );
+
+  app.get(
+    "/stations/:station/board",
+    zValidator(
+      "query",
+      z.object({
+        date: dateParam,
+        direction: z.enum(["departures", "arrivals"]).default("departures"),
+        after: timeParam,
+        limit: z.coerce.number().int().min(1).max(200).optional(),
+      }),
+      validationHook,
+    ),
+    async (c) => {
+      const q = c.req.valid("query");
+      const station = await stations.resolve(c.req.param("station"));
+      return c.json(await realtime.board(station, date(q.date), q.direction, { after: q.after, limit: q.limit }));
+    },
+  );
+
+  // ---- trains ----
+
+  app.get(
+    "/trains/:number",
+    zValidator("param", z.object({ number: z.coerce.number().int().positive() }), validationHook),
+    zValidator("query", z.object({ date: dateParam }), validationHook),
+    async (c) => {
+      const { number } = c.req.valid("param");
+      return c.json(await realtime.train(number, date(c.req.valid("query").date)));
+    },
+  );
+
+  // ---- journeys (timetable + prices) ----
+
+  app.get(
+    "/journeys",
+    zValidator(
+      "query",
+      z.object({
+        from: z.string().min(1),
+        to: z.string().min(1),
+        date: dateParam,
+        returnDate: z.string().optional(),
+        passengers: z.coerce.number().int().min(1).max(9).default(1),
+        class: z.enum(["1", "2"]).optional(),
+        services: z.string().optional(),
+        after: timeParam,
+        lang: z.enum(["PT", "EN"]).optional(),
+      }),
+      validationHook,
+    ),
+    async (c) => {
+      const q = c.req.valid("query");
+      const [from, to] = await Promise.all([stations.resolve(q.from), stations.resolve(q.to)]);
+      return c.json(
+        await journeys.search({
+          from,
+          to,
+          date: date(q.date),
+          returnDate: q.returnDate ? date(q.returnDate) : undefined,
+          passengers: q.passengers,
+          travelClass: q.class ? (Number(q.class) as 1 | 2) : undefined,
+          services: q.services
+            ?.split(",")
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean),
+          after: q.after,
+          lang: q.lang,
+        }),
+      );
+    },
+  );
+
+  return app;
+}

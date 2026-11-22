@@ -1,0 +1,81 @@
+import { createConfigLoader, type ConfigLoader } from "./config.js";
+
+/** Error returned by the CP gateway. CP errors look like {status, error:"SIV:BSC:5158", message, description}. */
+export class CpApiError extends Error {
+  constructor(
+    readonly httpStatus: number,
+    readonly code: string | undefined,
+    message: string,
+    readonly body: unknown,
+  ) {
+    super(message);
+    this.name = "CpApiError";
+  }
+}
+
+export interface CpRequestOptions {
+  method?: "GET" | "POST" | "PUT" | "DELETE";
+  body?: unknown;
+  timeoutMs?: number;
+}
+
+const USER_AGENT = "cp-mcp/0.1";
+
+export class CpClient {
+  private readonly loadConfig: ConfigLoader;
+
+  constructor(
+    private readonly fetchImpl: typeof fetch = fetch,
+    loadConfig?: ConfigLoader,
+  ) {
+    this.loadConfig = loadConfig ?? createConfigLoader(fetchImpl);
+  }
+
+  travel<T>(path: string, opts: CpRequestOptions = {}): Promise<T> {
+    return this.json<T>(path, opts);
+  }
+
+  private async json<T>(path: string, opts: CpRequestOptions): Promise<T> {
+    const res = await this.raw(path, opts, "application/json");
+    const text = await res.text();
+    if (!text) return undefined as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      return text as T;
+    }
+  }
+
+  private async raw(path: string, opts: CpRequestOptions, accept: string): Promise<Response> {
+    const cfg = await this.loadConfig();
+    const headers: Record<string, string> = {
+      Accept: accept,
+      "User-Agent": USER_AGENT,
+      "X-Api-Key": cfg.travelApiKey,
+      "x-cp-connect-id": cfg.connectId,
+      "x-cp-connect-secret": cfg.connectSecret,
+    };
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+
+    const res = await this.fetchImpl(cfg.travelApiUrl + path, {
+      method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      let body: unknown = text;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        /* not JSON */
+      }
+      const b = (typeof body === "object" && body ? body : {}) as { error?: string; message?: string; description?: string };
+      const msg = b.message || b.description || `CP travel API ${res.status} on ${path}`;
+      throw new CpApiError(res.status, b.error, msg.trim(), body);
+    }
+    return res;
+  }
+}
