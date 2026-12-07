@@ -6,7 +6,7 @@ import { CpApiError, type CpClient } from "../cp/client.js";
 import type { CpMessage, CpStationStop, CpStationTimetable, CpSuppression, CpTrainStop, CpTrainTimetable } from "../cp/types.js";
 import { notFound } from "../lib/errors.js";
 import { stripHtml } from "../lib/text.js";
-import { durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
+import { addDays, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
 import type { Station } from "./stations.js";
 
 export type TrainStatus = "NOT_STARTED" | "IN_TRANSIT" | "COMPLETED" | "CANCELLED" | "UNKNOWN";
@@ -33,6 +33,12 @@ export interface TrainView {
   origin: { code: string; name: string } | null;
   destination: { code: string; name: string } | null;
   status: TrainStatus;
+  /**
+   * Whether status, delays, estimated times, position and platforms are live data for this run.
+   * False for any day other than the run CP is currently tracking: those fields are then null and status is
+   * NOT_STARTED (future run) or UNKNOWN (past run).
+   */
+  realtime: boolean;
   /** Whole train cancelled (status CANCELLED or every stop suppressed). */
   cancelled: boolean;
   /** Some (not all) stops suppressed: part of the route cancelled or replaced by alternative transport. */
@@ -95,7 +101,40 @@ function cleanTime(t: string | null, isTerminusDeparture: boolean): string | nul
   return t;
 }
 
-export function normalizeTrain(raw: CpTrainTimetable, date: string): TrainView {
+/** How long after its scheduled arrival an overnight train may still be running (covers heavy delays). */
+const OVERNIGHT_GRACE_MINUTES = 180;
+
+/**
+ * CP's /trains/{n}/timetable/{date} returns the schedule for `date`, but its realtime fields (status, delays,
+ * ETA/ETD, position, platforms) always describe the run CP is tracking now, whatever date was asked for.
+ * This returns the origin date of that run: today, or yesterday while an overnight train that left yesterday
+ * may still be on its way.
+ */
+export function liveRunDate(raw: CpTrainTimetable, now: number = Date.now()): string {
+  const { date: today, time } = lisbonNow(now);
+  const stops = raw.trainStops ?? [];
+  const dep = stops[0]?.departure;
+  const arr = stops.at(-1)?.arrival;
+  const overnight = dep && arr && minutesOfDay(arr) < minutesOfDay(dep);
+  if (overnight && minutesOfDay(time) <= minutesOfDay(arr) + OVERNIGHT_GRACE_MINUTES) return addDays(today, -1);
+  return today;
+}
+
+/** Drops CP's realtime fields, which belong to another run of the train. Suppressions and notices are kept. */
+export function withoutRealtime(raw: CpTrainTimetable, status: "NOT_STARTED" | "UNKNOWN"): CpTrainTimetable {
+  return {
+    ...raw,
+    status,
+    delay: null,
+    lastStationCode: null,
+    latitude: null,
+    longitude: null,
+    occupancy: null,
+    trainStops: (raw.trainStops ?? []).map((s) => ({ ...s, ETA: null, ETD: null, delay: null, platform: null })),
+  };
+}
+
+export function normalizeTrain(raw: CpTrainTimetable, date: string, realtime = true): TrainView {
   const stopsRaw = raw.trainStops ?? [];
   const status = (raw.status?.toUpperCase() ?? "UNKNOWN") as TrainStatus;
   const lastIdx = raw.lastStationCode ? stopsRaw.findIndex((s) => s.station.code === raw.lastStationCode) : -1;
@@ -127,6 +166,7 @@ export function normalizeTrain(raw: CpTrainTimetable, date: string): TrainView {
     origin: stops[0]?.station ?? null,
     destination: stops.at(-1)?.station ?? null,
     status: ["NOT_STARTED", "IN_TRANSIT", "COMPLETED", "CANCELLED"].includes(status) ? status : "UNKNOWN",
+    realtime,
     cancelled,
     partiallyCancelled: !cancelled && someSuppressed,
     delayMinutes: raw.delay,
@@ -168,11 +208,13 @@ export function normalizeBoard(
 export class RealtimeService {
   constructor(private readonly cp: CpClient) {}
 
-  async train(trainNumber: number, date: string): Promise<TrainView> {
+  async train(trainNumber: number, date: string, now: number = Date.now()): Promise<TrainView> {
     try {
       const raw = await this.cp.travel<CpTrainTimetable>(`/trains/${trainNumber}/timetable/${date}`);
       if (!raw?.trainStops?.length) throw notFound("TRAIN_NOT_FOUND", `Train ${trainNumber} does not run on ${date}.`);
-      return normalizeTrain(raw, date);
+      const live = liveRunDate(raw, now);
+      if (date === live) return normalizeTrain(raw, date);
+      return normalizeTrain(withoutRealtime(raw, date > live ? "NOT_STARTED" : "UNKNOWN"), date, false);
     } catch (err) {
       // CP answers 500 "SIV:SCH:01" for trains that don't exist / don't run that day.
       if (err instanceof CpApiError && (err.code === "SIV:SCH:01" || err.httpStatus === 404)) {

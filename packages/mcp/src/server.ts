@@ -124,7 +124,8 @@ export function createServer(api: ApiClient): McpServer {
       description:
         "Realtime status of a train by number: NOT_STARTED / IN_TRANSIT / COMPLETED / CANCELLED, current delay, last station passed, next stop, " +
         "and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
-        "alternative transport such as a bus). `date` is the day the train leaves its origin.",
+        "alternative transport such as a bus). `date` is the day the train leaves its origin. Live fields only exist for the run being tracked now " +
+        "(today, or last night's overnight train); for other dates `realtime` is false and only the schedule is returned.",
       inputSchema: {
         trainNumber: z.number().int().positive().describe("Train number, e.g. 521"),
         date: z.string().optional().describe(DATE_DESC),
