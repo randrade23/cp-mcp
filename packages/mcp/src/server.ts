@@ -27,14 +27,24 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   }
 }
 
-export function createServer(api: ApiClient): McpServer {
+export interface ServerOptions {
+  /** For agents that only look things up. */
+  readOnly?: boolean;
+}
+
+const INSTRUCTIONS_READ_ONLY =
+  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards " +
+  "and train position/delay/cancellation status. Times are Portugal local time.";
+
+const INSTRUCTIONS_FULL =
+  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards, " +
+  "and train position/delay/cancellation status. Times are Portugal local time.";
+
+export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServer {
+  const readOnly = opts.readOnly ?? false;
   const server = new McpServer(
     { name: "cp-comboios", version: "0.1.0" },
-    {
-      instructions:
-        "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards, " +
-        "and train position/delay/cancellation status. Times are Portugal local time.",
-    },
+    { instructions: readOnly ? INSTRUCTIONS_READ_ONLY : INSTRUCTIONS_FULL },
   );
 
   server.registerTool(

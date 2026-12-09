@@ -57,7 +57,9 @@ export function createApp(deps: AppDeps = {}) {
     return c.json({ error: { code: "INTERNAL", message: "Internal error." } }, 500);
   });
 
+  // Registered before the token middleware: liveness probes stay open and never touch CP.
   app.get("/health", (c) => c.json({ ok: true }));
+  app.get("/healthz", (c) => c.json({ ok: true }));
 
   if (deps.apiToken) {
     app.use("*", async (c, next) => {
