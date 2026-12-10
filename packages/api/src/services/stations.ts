@@ -1,6 +1,7 @@
 import type { CpClient } from "../cp/client.js";
 import type { CpStation } from "../cp/types.js";
 import { conflict, notFound } from "../lib/errors.js";
+import { haversineKm, round1 } from "../lib/geo.js";
 import { normalize } from "../lib/text.js";
 
 export interface Station {
@@ -14,14 +15,17 @@ export interface Station {
 const TTL_MS = 24 * 60 * 60 * 1000;
 const CODE_RE = /^\d{2}-\d+$/;
 
+/** CP sends float32 noise (41.1845932006836); 6 decimals is ~0.1 m. */
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
 function toStation(s: CpStation): Station {
   const lat = s.latitude ? Number(s.latitude) : NaN;
   const lon = s.longitude ? Number(s.longitude) : NaN;
   return {
     code: s.code,
     name: s.designation,
-    latitude: Number.isFinite(lat) ? lat : null,
-    longitude: Number.isFinite(lon) ? lon : null,
+    latitude: Number.isFinite(lat) ? round6(lat) : null,
+    longitude: Number.isFinite(lon) ? round6(lon) : null,
     lines: s.railways ?? [],
   };
 }
@@ -38,6 +42,30 @@ export function scoreStation(name: string, q: string): number {
   if (qWords.every((qw) => words.some((w) => w.startsWith(qw)))) return 60;
   if (n.includes(q)) return 50;
   return 0;
+}
+
+export interface NearbyStation extends Station {
+  distance_km: number;
+}
+
+/** Stations with known coordinates, nearest first by straight-line distance (ties broken by name). */
+export function nearestStations(
+  stations: Station[],
+  latitude: number,
+  longitude: number,
+  opts: { limit?: number; maxDistanceKm?: number } = {},
+): NearbyStation[] {
+  const { limit = 5, maxDistanceKm } = opts;
+  const out: { s: Station; km: number }[] = [];
+  for (const s of stations) {
+    if (s.latitude === null || s.longitude === null) continue;
+    const km = haversineKm(latitude, longitude, s.latitude, s.longitude);
+    if (maxDistanceKm === undefined || km <= maxDistanceKm) out.push({ s, km });
+  }
+  return out
+    .sort((a, b) => a.km - b.km || a.s.name.localeCompare(b.s.name))
+    .slice(0, limit)
+    .map(({ s, km }) => ({ ...s, distance_km: round1(km) }));
 }
 
 export class StationDirectory {
@@ -62,6 +90,10 @@ export class StationDirectory {
       .sort((a, b) => b.score - a.score || a.s.name.length - b.s.name.length || a.s.name.localeCompare(b.s.name))
       .slice(0, limit)
       .map((x) => x.s);
+  }
+
+  async nearest(latitude: number, longitude: number, opts?: { limit?: number; maxDistanceKm?: number }): Promise<NearbyStation[]> {
+    return nearestStations(await this.all(), latitude, longitude, opts);
   }
 
   /**

@@ -31,4 +31,32 @@ describe("createServer", () => {
     expect(res.isError).toBeFalsy();
     expect(api.get).toHaveBeenCalledWith("/stations", { query: "Porto", limit: undefined });
   });
+
+  it("find_stations_near is available read-only and forwards coordinates", async () => {
+    const { client, api } = await connect({ readOnly: true });
+    const tool = (await client.listTools()).tools.find((t) => t.name === "find_stations_near");
+    expect(tool?.annotations?.readOnlyHint).toBe(true);
+    expect(tool?.description).toMatch(/do not guess/i);
+    const res = await client.callTool({
+      name: "find_stations_near",
+      arguments: { latitude: 41.1975, longitude: -8.5464, limit: 3, max_distance_km: 10 },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(api.get).toHaveBeenCalledWith("/stations/near", { latitude: 41.1975, longitude: -8.5464, limit: 3, max_distance_km: 10 });
+  });
+
+  it("find_stations_near rejects out-of-range input", async () => {
+    const { client, api } = await connect({ readOnly: true });
+    const bad = [
+      { latitude: 91, longitude: 0 },
+      { latitude: 41, longitude: -8, limit: 21 },
+      { latitude: 41, longitude: -8, max_distance_km: -1 },
+      { latitude: 41 },
+    ];
+    for (const arguments_ of bad) {
+      const res = await client.callTool({ name: "find_stations_near", arguments: arguments_ }).catch((e: unknown) => e);
+      expect(res instanceof Error || (res as { isError?: boolean }).isError).toBeTruthy();
+    }
+    expect(api.get).not.toHaveBeenCalled();
+  });
 });

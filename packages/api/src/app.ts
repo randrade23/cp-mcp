@@ -82,6 +82,24 @@ export function createApp(deps: AppDeps = {}) {
   );
 
   app.get(
+    "/stations/near",
+    zValidator(
+      "query",
+      z.object({
+        latitude: z.coerce.number().min(-90).max(90),
+        longitude: z.coerce.number().min(-180).max(180),
+        limit: z.coerce.number().int().min(1).max(20).default(5),
+        max_distance_km: z.coerce.number().positive().optional(),
+      }),
+      validationHook,
+    ),
+    async (c) => {
+      const q = c.req.valid("query");
+      return c.json({ stations: await stations.nearest(q.latitude, q.longitude, { limit: q.limit, maxDistanceKm: q.max_distance_km }) });
+    },
+  );
+
+  app.get(
     "/stations/:station/board",
     zValidator(
       "query",

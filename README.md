@@ -60,7 +60,7 @@ MCP_TRANSPORT=http CP_API_URL=http://127.0.0.1:8787 node packages/mcp/dist/index
 
 ### Read-only mode
 
-`MCP_READONLY=1` (works with both transports) registers only `find_stations`, `search_trains`, `get_station_board` and `get_train_status`.
+`MCP_READONLY=1` (works with both transports) registers only `find_stations`, `find_stations_near`, `search_trains`, `get_station_board` and `get_train_status`.
 
 ### Docker
 
@@ -96,7 +96,8 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 
 | Tool | What it does |
 |---|---|
-| `find_stations` | Fuzzy station search (accent-insensitive). |
+| `find_stations` | Fuzzy station search (accent-insensitive). Each result has `code`, `name`, `latitude`, `longitude` (WGS84) and `lines`. |
+| `find_stations_near` | Nearest stations to a point, by straight-line (haversine) distance. Input: `latitude`, `longitude`, optional `limit` (default 5, max 20) and `max_distance_km`. Each result is a station plus `distance_km` (0.1 km). Callers must take coordinates from another tool (e.g. UNIR `find_stops`) or the user, never guess them. Coordinates come from CP's own `/stations` catalogue, so no extra data file or licence applies. |
 | `search_trains` | Trains from A to B on a date (default today, from now on): times, transfers, live delay and cancellation, prices per class (regular and promo), and whether the Passe Ferroviário Verde covers the journey. Optional return date. |
 | `get_station_board` | Live departures or arrivals at a station. |
 | `get_train_status` | Where a train is: status, delay, last and next stop, every stop with estimated times, and cancelled or replaced stops. |
@@ -105,6 +106,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 
 ```
 GET    /stations?query=
+GET    /stations/near?latitude=&longitude=&limit=&max_distance_km=
 GET    /stations/:station/board?direction=departures|arrivals&date=&after=HH:mm&limit=
 GET    /trains/:number?date=
 GET    /journeys?from=&to=&date=&returnDate=&passengers=&class=1|2&services=IC,AP&after=

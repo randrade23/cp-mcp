@@ -51,7 +51,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
     "find_stations",
     {
       title: "Find stations",
-      description: "Search CP stations by (partial) name. Use it to disambiguate names like \"Lisboa\" or \"Porto\" that match several stations.",
+      description: "Search CP stations by (partial) name; results include station coordinates. Use it to disambiguate names like \"Lisboa\" or \"Porto\" that match several stations.",
       inputSchema: {
         query: z.string().min(1).describe("Part of the station name"),
         limit: z.number().int().min(1).max(50).optional(),
@@ -59,6 +59,28 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     ({ query, limit }) => run(() => api.get("/stations", { query, limit })),
+  );
+
+  server.registerTool(
+    "find_stations_near",
+    {
+      title: "Find CP stations near a location",
+      description:
+        "Finds the CP stations nearest to a point, sorted by straight-line (haversine) distance, not by travel time. Each result has the station code " +
+        "(usable as a station id in other tools), name, latitude, longitude and distance_km. " +
+        "Do NOT guess or invent coordinates and do not pass a place name: take latitude/longitude from another tool's result " +
+        "(e.g. the coordinates of a bus stop from the UNIR find_stops tool) or from the user. " +
+        "Use it to pick the nearest CP station to an address, town or bus stop.",
+      inputSchema: {
+        latitude: z.number().min(-90).max(90).describe("WGS84 latitude in decimal degrees, taken from another tool's result"),
+        longitude: z.number().min(-180).max(180).describe("WGS84 longitude in decimal degrees, taken from another tool's result"),
+        limit: z.number().int().min(1).max(20).optional().describe("How many stations to return (default 5, max 20)"),
+        max_distance_km: z.number().positive().optional().describe("Only return stations within this straight-line distance"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    ({ latitude, longitude, limit, max_distance_km }) =>
+      run(() => api.get("/stations/near", { latitude, longitude, limit, max_distance_km })),
   );
 
   server.registerTool(
