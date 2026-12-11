@@ -3,6 +3,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server, ty
 import type { AddressInfo } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { logRequestError } from "./log.js";
 
 export interface HttpOptions {
   /** Builds a fresh MCP server per request (stateless mode). */
@@ -54,6 +55,7 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOp
     const tooLarge = err instanceof RangeError;
     return rpcError(res, tooLarge ? 413 : 400, tooLarge ? -32000 : -32700, tooLarge ? "Request body too large." : "Parse error.");
   }
+  const startedAt = Date.now();
   const server = opts.createMcpServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
@@ -64,7 +66,7 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOp
     await server.connect(transport);
     await transport.handleRequest(req, res, body);
   } catch (err) {
-    console.error("cp-mcp: error handling MCP request:", err);
+    logRequestError({ status: 500, durationMs: Date.now() - startedAt, err, body });
     if (!res.headersSent) rpcError(res, 500, -32603, "Internal server error.");
   }
 }

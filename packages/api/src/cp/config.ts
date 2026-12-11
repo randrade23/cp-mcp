@@ -9,6 +9,7 @@
  */
 
 import { AppError } from "../lib/errors.js";
+import { errorMeta } from "../lib/log.js";
 
 export interface CpGatewayConfig {
   travelApiUrl: string;
@@ -66,7 +67,7 @@ export function createConfigLoader(fetchImpl: typeof fetch = fetch): ConfigLoade
       fe = (await res.json()) as FeConfig;
     } catch (err) {
       feError = err;
-      console.warn(`[cp-config] could not load ${FE_CONFIG_URL} (${String(err)}); falling back to env vars`);
+      console.warn(`[cp-config] could not load the CP front-end config (${errorMeta(err).name}); falling back to env vars`);
     }
     return resolve(fe, feError);
   }

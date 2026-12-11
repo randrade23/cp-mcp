@@ -116,6 +116,10 @@ GET    /journeys?from=&to=&date=&returnDate=&passengers=&class=1|2&services=IC,A
 - `date` takes `YYYY-MM-DD`, `today` or `tomorrow`, in Portugal local time.
 - Errors look like `{error:{code,message,details}}`.
 
+## Logging
+
+Logs carry metadata only: error name and code, route pattern or MCP tool name, status and duration (JSON lines on stderr). Tool arguments, query strings, request bodies and error messages are never logged, because arguments can contain a user's coordinates. See `packages/api/src/lib/log.ts` and `packages/mcp/src/log.ts`.
+
 ## Status / TODO
 
 - [x] Stations, journeys with prices, boards, train status
