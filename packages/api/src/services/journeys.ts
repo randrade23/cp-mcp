@@ -1,7 +1,7 @@
 import type { CpClient } from "../cp/client.js";
-import type { CpBasePrice, CpJourney, CpJourneySearchRequest, CpJourneySearchResponse } from "../cp/types.js";
+import type { CpBasePrice, CpJourney, CpJourneySearchRequest, CpJourneySearchResponse, CpTravelSection } from "../cp/types.js";
 import { centsToEuro } from "../lib/text.js";
-import { durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
+import { addMinutes, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
 import { notices } from "./realtime.js";
 import type { Station } from "./stations.js";
 
@@ -45,10 +45,14 @@ export interface LegView {
   to: { code: string; name: string };
   departure: string;
   arrival: string;
+  /** Live estimate for this leg's own departure from `from`; null when there is none or the leg is cancelled. */
   estimatedDeparture: string | null;
+  /** Live estimate for this leg's own arrival at `to`; null when there is none or the leg is cancelled. */
   estimatedArrival: string | null;
   delayMinutes: number | null;
   status: string | null;
+  /** This leg's train is cancelled (or replaced by alternative transport) on this leg. */
+  cancelled: boolean;
   departurePlatform: string | null;
   greenPass: GreenPassCoverage;
 }
@@ -107,26 +111,79 @@ export function normalizePrices(prices: CpBasePrice[] | null | undefined): Price
   return out;
 }
 
+/** CP sends a delay of -1 on cancelled sections; a negative delay is not a delay. */
+function delayOf(d: number | null | undefined): number | null {
+  return d != null && d >= 0 ? d : null;
+}
+
+/** A leg is cancelled when CP says so, sends delay -1, or suppresses every one of its stops. */
+function sectionCancelled(s: CpTravelSection): boolean {
+  return (
+    s.status === "CANCELLED" ||
+    s.delay === -1 ||
+    (!!s.trainStops?.length && s.trainStops.every((t) => t.supression != null))
+  );
+}
+
+/**
+ * The live times of one leg (travel section) of a journey with `legCount` legs, from the leg's own data.
+ *
+ * CP's section-level ETD/ETA are not always the section's own: on multi-leg journeys CP often fills them with the
+ * whole journey's estimated departure and arrival (e.g. leg 1 Rio Tinto 19:21 → Porto Campanhã 19:30 came with
+ * ETA 20:43, the journey's arrival in Aveiro; leg 2 Porto Campanhã 19:50 → Aveiro came with ETD 19:40, the
+ * journey's departure from Contumil). So, in order of preference:
+ * 1. the ETD/ETA of the leg's own boarding and alighting stops in `trainStops`;
+ * 2. the section ETD only on the first leg and the section ETA only on the last leg, where the journey's and the
+ *    leg's times coincide (a single-leg journey keeps both);
+ * 3. the leg's timetable time moved by the boarding/alighting stop's delay, else by the section's delay.
+ * A cancelled leg has no estimates.
+ */
+function legLive(
+  s: CpTravelSection,
+  index: number,
+  legCount: number,
+): { estimatedDeparture: string | null; estimatedArrival: string | null } {
+  if (sectionCancelled(s)) return { estimatedDeparture: null, estimatedArrival: null };
+  const stops = s.trainStops ?? [];
+  const bi = stops.findIndex((t) => t.station.code === s.departureStation.code);
+  let ai = -1;
+  for (let i = stops.length - 1; i > bi; i--) {
+    if (stops[i]!.station.code === s.arrivalStation.code) {
+      ai = i;
+      break;
+    }
+  }
+  const board = bi >= 0 ? stops[bi] : undefined;
+  const alight = ai >= 0 ? stops[ai] : undefined;
+  const sectionDelay = delayOf(s.delay);
+  const moved = (time: string, stopDelay: number | null | undefined) => {
+    const d = delayOf(stopDelay) ?? sectionDelay;
+    return d == null ? null : addMinutes(time, d);
+  };
+  return {
+    estimatedDeparture: board?.ETD || (index === 0 ? s.ETD : null) || moved(s.departureTime, board?.delay),
+    estimatedArrival: alight?.ETA || (index === legCount - 1 ? s.ETA : null) || moved(s.arrivalTime, alight?.delay),
+  };
+}
+
 export function normalizeJourney(j: CpJourney): JourneyView {
-  const legs: LegView[] = j.travelSections.map((s) => ({
+  const sections = j.travelSections;
+  const legs: LegView[] = sections.map((s, i) => ({
     trainNumber: s.trainNumber,
     service: { code: s.serviceCode.code, name: s.serviceCode.designation },
     from: { code: s.departureStation.code, name: s.departureStation.designation },
     to: { code: s.arrivalStation.code, name: s.arrivalStation.designation },
     departure: s.departureTime,
     arrival: s.arrivalTime,
-    estimatedDeparture: s.ETD,
-    estimatedArrival: s.ETA,
-    delayMinutes: s.delay,
-    status: s.status,
-    departurePlatform: s.departurePlatform,
+    ...legLive(s, i, sections.length),
+    delayMinutes: delayOf(s.delay),
+    status: s.status ?? null,
+    cancelled: sectionCancelled(s),
+    departurePlatform: s.departurePlatform ?? null,
     greenPass: greenPassCoverageForService(s.serviceCode.code),
   }));
-  const sectionCancelled = j.travelSections.map(
-    (s) => s.status === "CANCELLED" || (!!s.trainStops?.length && s.trainStops.every((t) => t.supression != null)),
-  );
-  const anySuppressed = j.travelSections.some((s) => s.trainStops?.some((t) => t.supression != null));
-  const cancelled = sectionCancelled.some(Boolean);
+  const anySuppressed = sections.some((s) => s.trainStops?.some((t) => t.supression != null));
+  const cancelled = legs.some((l) => l.cancelled);
   return {
     departure: j.departureTime,
     arrival: j.arrivalTime,
@@ -134,7 +191,7 @@ export function normalizeJourney(j: CpJourney): JourneyView {
     transfers: j.transferCount,
     services: j.services ? j.services.split("|") : legs.map((l) => l.service.code),
     saleableOnline: j.saleableOnline,
-    delayMinutes: j.delay,
+    delayMinutes: delayOf(j.delay),
     cancelled,
     partiallyCancelled: !cancelled && anySuppressed,
     bikesAllowed: j.bike == null ? null : j.bike > 0,

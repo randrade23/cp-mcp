@@ -81,6 +81,12 @@ export function minutesOfDay(hhmm: string): number {
   return h * 60 + m;
 }
 
+/** "HH:mm" plus some minutes, wrapping around midnight ("23:50" + 15 = "00:05"). */
+export function addMinutes(hhmm: string, minutes: number): string {
+  const t = (((minutesOfDay(hhmm) + minutes) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
 /** Parses CP durations like "03h04" into minutes. */
 export function durationMinutes(s: string | null | undefined): number | null {
   if (!s) return null;
