@@ -81,6 +81,23 @@ describe("train status", () => {
     expect(p.cancelled).toBe(false);
     expect(p.partiallyCancelled).toBe(true);
   });
+
+  it("does not report a plain suppression ('Suprimido') as a replacement", () => {
+    const sup = {
+      ...raw,
+      status: "CANCELLED",
+      delay: -1,
+      trainStops: raw.trainStops.map((s) => ({ ...s, delay: -1, supression: { designation: "Suprimido" } })),
+    };
+    const c = normalizeTrain(sup, "2026-12-18");
+    expect(c.cancelled).toBe(true);
+    expect(c.delayMinutes).toBeNull();
+    expect(c.stops[0]).toMatchObject({ cancelled: true, replacement: null, delayMinutes: null });
+    for (const designation of [" suprimido ", "Suprimida.", "Supressão", "Cancelado", ""]) {
+      const one = { ...raw, trainStops: raw.trainStops.map((s, i) => (i === 3 ? { ...s, supression: { designation } } : s)) };
+      expect(normalizeTrain(one, "2026-12-18").stops[3], designation).toMatchObject({ cancelled: true, replacement: null });
+    }
+  });
 });
 
 describe("station board", () => {
@@ -88,7 +105,32 @@ describe("station board", () => {
     const raw = board();
     const b = normalizeBoard(raw, { code: "90-180", name: "Campo Verde", latitude: null, longitude: null, lines: [] }, "2026-11-18", "departures");
     const ic702 = b.entries.find((e) => e.trainNumber === 702)!;
-    expect(ic702).toMatchObject({ scheduledTime: "22:36", estimatedTime: "22:51", delayMinutes: 15, cancelled: false });
+    expect(ic702).toMatchObject({ scheduledTime: "22:36", estimatedTime: "22:51", delayMinutes: 15, cancelled: false, replacement: null });
+  });
+
+  it("tells a plain cancellation from alternative transport", () => {
+    // Porto Campanhã board, 2026-12-18 18:27: urbano 15748 to Aveiro came with supression.designation "Suprimido" and delay -1.
+    const row = {
+      trainNumber: 15748,
+      trainService: { code: "U", designation: "Urbano" },
+      trainOrigin: { code: "94-2006", designation: "Porto Campanhã" },
+      trainDestination: { code: "94-38000", designation: "Aveiro" },
+      arrivalTime: null,
+      departureTime: "18:40",
+      platform: "6",
+      delay: -1,
+      occupancy: null,
+      supression: { designation: "Suprimido" },
+      ETA: null,
+      ETD: null,
+    };
+    const raw: CpStationTimetable = {
+      stationStops: [row, { ...row, trainNumber: 15750, delay: 0, supression: { code: "AUTOCARRO", designation: "Transbordo rodoviário" } }],
+      messages: [],
+    };
+    const b = normalizeBoard(raw, { code: "94-2006", name: "Porto Campanhã", latitude: null, longitude: null, lines: [] }, "2026-12-18", "departures");
+    expect(b.entries[0]).toMatchObject({ trainNumber: 15748, scheduledTime: "18:40", delayMinutes: null, cancelled: true, replacement: null });
+    expect(b.entries[1]).toMatchObject({ trainNumber: 15750, delayMinutes: 0, cancelled: true, replacement: "Transbordo rodoviário" });
   });
 });
 

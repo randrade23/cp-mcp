@@ -128,7 +128,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       title: "Station departures/arrivals board",
       description:
         "Live departures or arrivals board for a station: every train calling there (all services), scheduled vs estimated time, delay, " +
-        "platform and whether it is cancelled / replaced by alternative transport.",
+        "platform and whether it is cancelled. `replacement` names the alternative transport replacing a cancelled train (e.g. a bus); " +
+        "null when CP only marks it suppressed ('Suprimido').",
       inputSchema: {
         station: z.string().describe(STATION_DESC),
         direction: z.enum(["departures", "arrivals"]).optional().describe("Default departures."),
@@ -156,7 +157,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       description:
         "Realtime status of a train by number: NOT_STARTED / IN_TRANSIT / COMPLETED / CANCELLED, current delay, last station passed, next stop, " +
         "and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
-        "alternative transport such as a bus). `date` is the day the train leaves its origin. Live fields only exist for the run being tracked now " +
+        "alternative transport such as a bus; `replacement` names that transport, null when CP only marks the stop suppressed ('Suprimido')). " +
+        "`date` is the day the train leaves its origin. Live fields only exist for the run being tracked now " +
         "(today, or last night's overnight train); for other dates `realtime` is false and only the schedule is returned.",
       inputSchema: {
         trainNumber: z.number().int().positive().describe("Train number, e.g. 521"),

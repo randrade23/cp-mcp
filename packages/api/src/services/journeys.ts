@@ -2,7 +2,7 @@ import type { CpClient } from "../cp/client.js";
 import type { CpBasePrice, CpJourney, CpJourneySearchRequest, CpJourneySearchResponse, CpTravelSection } from "../cp/types.js";
 import { centsToEuro } from "../lib/text.js";
 import { addMinutes, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
-import { notices } from "./realtime.js";
+import { delayOf, notices } from "./realtime.js";
 import type { Station } from "./stations.js";
 
 /** How a Passe Ferroviário Verde (green rail pass) holder can use a train / journey. */
@@ -109,11 +109,6 @@ export function normalizePrices(prices: CpBasePrice[] | null | undefined): Price
     });
   }
   return out;
-}
-
-/** CP sends a delay of -1 on cancelled sections; a negative delay is not a delay. */
-function delayOf(d: number | null | undefined): number | null {
-  return d != null && d >= 0 ? d : null;
 }
 
 /** A leg is cancelled when CP says so, sends delay -1, or suppresses every one of its stops. */

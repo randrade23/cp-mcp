@@ -21,7 +21,7 @@ export interface StopView {
   platform: string | null;
   /** Stop is suppressed: the train won't call here (cancelled or replaced by alternative transport). */
   cancelled: boolean;
-  /** CP's description of the suppression / alternative transport, when given. */
+  /** Alternative transport replacing the suppressed stop; null when CP only marks it suppressed ("Suprimido"). */
   replacement: string | null;
   passed: boolean;
 }
@@ -63,6 +63,7 @@ export interface BoardEntry {
   delayMinutes: number | null;
   platform: string | null;
   cancelled: boolean;
+  /** Alternative transport replacing the suppressed stop; null when CP only marks it suppressed ("Suprimido"). */
   replacement: string | null;
   occupancy: number | null;
 }
@@ -83,9 +84,22 @@ export function notices(messages: CpMessage[] | null | undefined): string[] {
   return [...out].filter(Boolean);
 }
 
+/** CP's designations that only say the stop is suppressed/cancelled: not alternative transport. */
+const CANCELLED_ONLY = /^(suprimid[oa]s?|supress(ão|ao)|cancelad[oa]s?)$/i;
+
+/**
+ * Alternative transport replacing a suppressed stop, e.g. "Transbordo rodoviário"; null when CP only says
+ * the stop is suppressed (a plain suppression comes with designation "Suprimido").
+ */
 function suppressionText(s: CpSuppression | null): string | null {
-  if (!s) return null;
-  return typeof s.designation === "string" && s.designation.trim() ? s.designation.trim() : null;
+  if (!s || typeof s.designation !== "string") return null;
+  const text = s.designation.trim();
+  return text && !CANCELLED_ONLY.test(text.replace(/[\s.!;:,-]+$/, "")) ? text : null;
+}
+
+/** CP sends a delay of -1 on cancelled trains, sections and board rows; a negative delay is not a delay. */
+export function delayOf(d: number | null | undefined): number | null {
+  return d != null && d >= 0 ? d : null;
 }
 
 function num(s: string | null | undefined): number | null {
@@ -148,7 +162,7 @@ export function normalizeTrain(raw: CpTrainTimetable, date: string, realtime = t
     scheduledDeparture: cleanTime(s.departure, i === stopsRaw.length - 1),
     estimatedArrival: i === 0 ? null : s.ETA,
     estimatedDeparture: cleanTime(s.ETD, i === stopsRaw.length - 1),
-    delayMinutes: s.delay,
+    delayMinutes: delayOf(s.delay),
     platform: s.platform,
     cancelled: s.supression != null,
     replacement: suppressionText(s.supression),
@@ -169,7 +183,7 @@ export function normalizeTrain(raw: CpTrainTimetable, date: string, realtime = t
     realtime,
     cancelled,
     partiallyCancelled: !cancelled && someSuppressed,
-    delayMinutes: raw.delay,
+    delayMinutes: delayOf(raw.delay),
     lastStation: lastIdx >= 0 ? stops[lastIdx]!.station : null,
     nextStop: next
       ? { ...next.station, estimatedArrival: next.estimatedArrival ?? next.scheduledArrival ?? next.scheduledDeparture }
@@ -196,7 +210,7 @@ export function normalizeBoard(
     destination: cn(s.trainDestination),
     scheduledTime: dep ? s.departureTime : s.arrivalTime,
     estimatedTime: dep ? s.ETD : s.ETA,
-    delayMinutes: s.delay,
+    delayMinutes: delayOf(s.delay),
     platform: s.platform,
     cancelled: s.supression != null,
     replacement: suppressionText(s.supression),
