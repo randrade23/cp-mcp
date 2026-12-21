@@ -32,6 +32,17 @@ describe("createServer", () => {
     expect(api.get).toHaveBeenCalledWith("/stations", { query: "Porto", limit: undefined });
   });
 
+  it("list_stations is read-only, takes no arguments and forwards to the catalogue route", async () => {
+    const { client, api } = await connect({ readOnly: true });
+    const tool = (await client.listTools()).tools.find((t) => t.name === "list_stations");
+    expect(tool?.annotations?.readOnlyHint).toBe(true);
+    expect(tool?.inputSchema.properties ?? {}).toEqual({});
+    expect(tool?.description).toMatch(/rarely/i);
+    const res = await client.callTool({ name: "list_stations", arguments: {} });
+    expect(res.isError).toBeFalsy();
+    expect(api.get).toHaveBeenCalledWith("/stations/catalogue");
+  });
+
   it("find_stations_near is available read-only and forwards coordinates", async () => {
     const { client, api } = await connect({ readOnly: true });
     const tool = (await client.listTools()).tools.find((t) => t.name === "find_stations_near");
@@ -58,5 +69,24 @@ describe("createServer", () => {
       expect(res instanceof Error || (res as { isError?: boolean }).isError).toBeTruthy();
     }
     expect(api.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("CP unavailable", () => {
+  it("is a tool error result carrying the code and retryAfterSeconds, not a crash", async () => {
+    const { ApiError } = await import("../src/api-client.js");
+    const api = fakeApi();
+    api.get.mockRejectedValueOnce(
+      new ApiError(503, "CP_UNAVAILABLE", "CP is not answering right now (it refused our requests). Try again in about 600 seconds.", {
+        retryAfterSeconds: 600,
+        reason: "cooldown",
+      }),
+    );
+    const { client } = await connect({ readOnly: true }, api);
+    const res = await client.callTool({ name: "get_station_board", arguments: { station: "Porto Campanhã" } });
+    expect(res.isError).toBe(true);
+    const text = (res.content as { text: string }[])[0]!.text;
+    expect(text).toMatch(/^CP_UNAVAILABLE: /);
+    expect(text).toContain('"retryAfterSeconds":600');
   });
 });

@@ -1,3 +1,4 @@
+import { CpGuard, isRefusal, parseRetryAfter } from "../lib/cp-guard.js";
 import { createConfigLoader, type ConfigLoader } from "./config.js";
 
 /** Error returned by the CP gateway. CP errors look like {status, error:"SIV:BSC:5158", message, description}. */
@@ -27,6 +28,8 @@ export class CpClient {
   constructor(
     private readonly fetchImpl: typeof fetch = fetch,
     loadConfig?: ConfigLoader,
+    /** One guard per process: shared by every call so the limit and the cool-down are global. */
+    private readonly guard: CpGuard = new CpGuard(),
   ) {
     this.loadConfig = loadConfig ?? createConfigLoader(fetchImpl);
   }
@@ -57,6 +60,7 @@ export class CpClient {
     };
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
+    await this.guard.acquire();
     const res = await this.fetchImpl(cfg.travelApiUrl + path, {
       method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
       headers,
@@ -73,6 +77,7 @@ export class CpClient {
         /* not JSON */
       }
       const b = (typeof body === "object" && body ? body : {}) as { error?: string; message?: string; description?: string };
+      if (isRefusal(res.status, b.error)) throw this.guard.trip(res.status, parseRetryAfter(res.headers.get("retry-after")));
       const msg = b.message || b.description || `CP travel API ${res.status} on ${path}`;
       throw new CpApiError(res.status, b.error, msg.trim(), body);
     }

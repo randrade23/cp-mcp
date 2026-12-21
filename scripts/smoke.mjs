@@ -5,7 +5,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const EXPECTED = ["find_stations", "find_stations_near", "get_station_board", "get_train_status", "search_trains"];
+const EXPECTED = ["find_stations", "find_stations_near", "get_station_board", "get_train_status", "list_stations", "search_trains"];
 const url = process.argv[2];
 if (!url) {
   console.error("usage: node scripts/smoke.mjs <mcp-url>");

@@ -84,6 +84,22 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
   );
 
   server.registerTool(
+    "list_stations",
+    {
+      title: "List the whole CP station catalogue",
+      description:
+        "Returns CP's entire station catalogue (about 460 stations, a large result) in one call, cached for 24 h: for each station the code, name, latitude, longitude, " +
+        "region (usually null), the railway line ids that pass through it (lines, lineCount) and the service classes (AP, IC, IR, INT, R, U, HIST) of trains that start or end there " +
+        "(terminus; CP does not publish intermediate stops, so this is a lower bound). " +
+        "Meant for bulk analysis such as scoring station connectivity, NOT for answering a user's question: use find_stations to look up a name " +
+        "and find_stations_near for a place. Call it rarely.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    () => run(() => api.get("/stations/catalogue")),
+  );
+
+  server.registerTool(
     "search_trains",
     {
       title: "Search trains between two stations",

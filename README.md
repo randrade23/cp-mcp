@@ -60,7 +60,7 @@ MCP_TRANSPORT=http CP_API_URL=http://127.0.0.1:8787 node packages/mcp/dist/index
 
 ### Read-only mode
 
-`MCP_READONLY=1` (works with both transports) registers only `find_stations`, `find_stations_near`, `search_trains`, `get_station_board` and `get_train_status`.
+`MCP_READONLY=1` (works with both transports) registers only `find_stations`, `find_stations_near`, `list_stations`, `search_trains`, `get_station_board` and `get_train_status`.
 
 ### Docker
 
@@ -86,6 +86,10 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 | `PORT`, `HOST` | api | `8787`, `127.0.0.1` |
 | `CP_API_TOKEN` | api + mcp | unset; when set, the API requires `Authorization: Bearer …` |
 | `CP_TRAVEL_API_KEY`, `CP_CONNECT_ID`, `CP_CONNECT_SECRET`, `CP_*_API_URL` | api | loaded at runtime from `cp.pt/fe-config.json`; the keys are not stored in this repo. If that file is unreachable, set all three keys. |
+| `CP_API_MAX_RPS` | api | `4`: sustained calls per second to CP, shared by every tool |
+| `CP_API_BURST` | api | `20`: calls allowed at once before the sustained rate applies |
+| `CP_API_COOLDOWN_SECONDS` | api | `600`: how long to stop calling CP after it refuses a call (a `Retry-After` header wins) |
+| `CP_API_MAX_QUEUE_WAIT_MS` | api | `20000`: a call that would wait longer than this for its turn fails fast instead |
 | `CP_API_URL` | mcp | `http://127.0.0.1:8787` |
 | `MCP_TRANSPORT` | mcp | `stdio`; or `http` |
 | `MCP_HTTP_HOST`, `MCP_HTTP_PORT` | mcp (http) | `127.0.0.1`, `8797` |
@@ -98,6 +102,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 |---|---|
 | `find_stations` | Fuzzy station search (accent-insensitive). Each result has `code`, `name`, `latitude`, `longitude` (WGS84) and `lines`. |
 | `find_stations_near` | Nearest stations to a point, by straight-line (haversine) distance. Input: `latitude`, `longitude`, optional `limit` (default 5, max 20) and `max_distance_km`. Each result is a station plus `distance_km` (0.1 km). Callers must take coordinates from another tool (e.g. UNIR `find_stops`) or the user, never guess them. Coordinates come from CP's own `/stations` catalogue, so no extra data file or licence applies. |
+| `list_stations` | The whole CP station catalogue in one call (~460 stations, a large result), cached 24 h. No input. Each station: `code`, `name`, `latitude`, `longitude`, `region` (usually null), `lines` (CP railway line ids) and `lineCount`, and `terminus`: the service classes (`AP`, `IC`, `IR`, `INT`, `R`, `U`, `HIST`) of trains that start or end there, with counts. CP's `/trains` lists only origin and destination, never intermediate stops, so `terminus.classes` is a lower bound of what stops at a station; it is `null` if `/trains` was unavailable. Meant for bulk consumers such as a journey planner scoring hubs, not for answering users: use `find_stations` or `find_stations_near`. |
 | `search_trains` | Trains from A to B on a date (default today, from now on): times, transfers, live delay and cancellation, prices per class (regular and promo), and whether the Passe Ferroviário Verde covers the journey. Optional return date. |
 | `get_station_board` | Live departures or arrivals at a station. |
 | `get_train_status` | Where a train is: status, delay, last and next stop, every stop with estimated times, and cancelled or replaced stops. |
@@ -106,6 +111,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 
 ```
 GET    /stations?query=
+GET    /stations/catalogue
 GET    /stations/near?latitude=&longitude=&limit=&max_distance_km=
 GET    /stations/:station/board?direction=departures|arrivals&date=&after=HH:mm&limit=
 GET    /trains/:number?date=
@@ -115,6 +121,10 @@ GET    /journeys?from=&to=&date=&returnDate=&passengers=&class=1|2&services=IC,A
 - `:station`, `from` and `to` take a station name or a CP code. If a name matches several stations, the API returns `409 STATION_AMBIGUOUS` with candidates.
 - `date` takes `YYYY-MM-DD`, `today` or `tomorrow`, in Portugal local time.
 - Errors look like `{error:{code,message,details}}`.
+
+## CP quota and cool-down
+
+CP refuses every call for 10+ minutes after about 200 calls in a burst. A single limiter in front of the API client (`packages/api/src/lib/cp-guard.ts`) queues calls to `CP_API_MAX_RPS`/`CP_API_BURST`. When CP answers 429, or 403 without a CP business code, the guard stops calling CP for the cool-down (`Retry-After` if given, else `CP_API_COOLDOWN_SECONDS`). While it lasts, and when the queue is too long, every tool fails fast with a tool error `CP_UNAVAILABLE` and details `{"retryAfterSeconds": N, "reason": "cooldown" | "rate_limited"}`. The REST API answers `503` with the same body and a `Retry-After` header. Business errors (HTTP 500 with a `SIV:` code) are not refusals. Logs carry the status and the number of seconds only.
 
 ## Logging
 

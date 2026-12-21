@@ -20,6 +20,14 @@ export interface CpStation {
   railways: string[] | null;
 }
 
+/** One row of GET /trains: the train catalogue lists only origin and destination, never intermediate stops. CP repeats rows. */
+export interface CpTrain {
+  trainNumber: number;
+  trainService: { code: string; designation: string };
+  trainOrigin: { code: string; designation: string };
+  trainDestination: { code: string; designation: string };
+}
+
 /** A stop being skipped / replaced (e.g. by a bus). Shape partially known. */
 export interface CpSuppression {
   code?: string;

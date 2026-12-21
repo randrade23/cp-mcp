@@ -57,7 +57,10 @@ export function createApp(deps: AppDeps = {}) {
 
   app.onError((err, c) => {
     if (err instanceof AppError) {
-      if (err.status >= 500) fail(err, c, err.status);
+      // CP_UNAVAILABLE is already logged once by the guard when the cool-down starts; not once per refused request.
+      if (err.status >= 500 && err.code !== "CP_UNAVAILABLE") fail(err, c, err.status);
+      const retryAfter = err.code === "CP_UNAVAILABLE" ? err.details?.retryAfterSeconds : undefined;
+      if (typeof retryAfter === "number") c.header("Retry-After", String(retryAfter));
       return c.json({ error: { code: err.code, message: err.message, details: err.details } }, err.status);
     }
     if (err instanceof CpApiError) {
@@ -113,6 +116,9 @@ export function createApp(deps: AppDeps = {}) {
       return c.json({ stations: await stations.nearest(q.latitude, q.longitude, { limit: q.limit, maxDistanceKm: q.max_distance_km }) });
     },
   );
+
+  // Registered before /stations/:station/board; a path with one segment never collides with it.
+  app.get("/stations/catalogue", async (c) => c.json(await stations.catalogue()));
 
   app.get(
     "/stations/:station/board",

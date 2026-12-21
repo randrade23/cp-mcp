@@ -6,6 +6,7 @@ import type {
   CpStation,
   CpStationStop,
   CpStationTimetable,
+  CpTrain,
   CpTrainStop,
   CpTrainTimetable,
   CpTravelSection,
@@ -48,6 +49,24 @@ export const stations = (): CpStation[] =>
     ...(POSITIONS[code] ?? at(String(41 + i / 10), "-8.5")),
     railways: code === "90-140" ? ["1", "3", "6"] : ["1"],
   })) as CpStation[];
+
+/** GET /trains: here services have numbers, and rows repeat. */
+export const trains = (): CpTrain[] => {
+  const row = (trainNumber: number, code: string, designation: string, from: Code, to: Code): CpTrain => ({
+    trainNumber,
+    trainService: { code, designation },
+    trainOrigin: station(from),
+    trainDestination: station(to),
+  });
+  return [
+    row(901, "1", "Alfa Pendular", "90-100", "90-210"),
+    row(901, "1", "Alfa Pendular", "90-100", "90-210"),
+    row(702, "2", "Intercidades", "90-170", "90-210"),
+    row(5001, "55", "Urbano", "90-140", "90-200"),
+    row(5002, "5", "Urbano", "90-200", "90-140"),
+    row(3001, "4", "Regional", "90-140", "90-170"),
+  ];
+};
 
 /** GET /trains/702/timetable/2026-11-18, about 22:10 that evening: 15 minutes late, and past Praia Larga. */
 export function runningTrain(): CpTrainTimetable {
