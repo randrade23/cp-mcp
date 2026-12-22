@@ -5,6 +5,7 @@ import { centsToEuro } from "../lib/text.js";
 import { addMinutes, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
 import { delayOf, notices } from "./realtime.js";
 import type { Station, TrainRoute } from "./stations.js";
+import type { LegRef } from "./train-routes.js";
 
 /** How a Passe Ferroviário Verde (green rail pass) holder can use a train / journey. */
 export type GreenPassCoverage =
@@ -226,8 +227,8 @@ export interface JourneySearchParams {
 export class JourneyService {
   constructor(
     private readonly cp: CpClient,
-    /** Train routes (see StationDirectory.routes); legs carry no origin/destination without it. */
-    private readonly routes?: () => Promise<ReadonlyMap<number, TrainRoute>>,
+    /** Train routes for the legs of a trip on a date (see TrainRouteResolver); legs carry no origin/destination without it. */
+    private readonly routes?: (legs: LegRef[], date: string) => Promise<ReadonlyMap<number, TrainRoute>>,
   ) {}
 
   async search(p: JourneySearchParams): Promise<JourneySearchView> {
@@ -253,16 +254,27 @@ export class JourneyService {
     const after = p.after ?? (p.date === lisbonNow().date ? lisbonNow().time : undefined);
     const keep = (j: JourneyView) => !after || minutesOfDay(j.departure) >= minutesOfDay(after);
 
-    const routes = raw.outwardTrip?.length || raw.returnTrip?.length ? await this.routes?.() : undefined;
+    const outward = (raw.outwardTrip ?? []).filter((j) => !after || minutesOfDay(j.departureTime) >= minutesOfDay(after));
+    const back = raw.returnTrip ?? [];
+    const [outRoutes, backRoutes] = await Promise.all([this.routesOf(outward, p.date), this.routesOf(back, p.returnDate)]);
     return {
       from: { code: p.from.code, name: p.from.name },
       to: { code: p.to.code, name: p.to.name },
       date: p.date,
       returnDate: p.returnDate ?? null,
       passengers: p.passengers,
-      outward: (raw.outwardTrip ?? []).map((j) => normalizeJourney(j, routes)).filter(keep),
-      return: (raw.returnTrip ?? []).map((j) => normalizeJourney(j, routes)),
+      outward: (raw.outwardTrip ?? []).map((j) => normalizeJourney(j, outRoutes)).filter(keep),
+      return: back.map((j) => normalizeJourney(j, backRoutes)),
       notices: notices(raw.messages),
     };
+  }
+
+  /** Never throws: a failed lookup leaves the legs' route null. */
+  private async routesOf(trips: CpJourney[], date: string | undefined): Promise<ReadonlyMap<number, TrainRoute> | undefined> {
+    if (!this.routes || !date || trips.length === 0) return undefined;
+    const legs = trips.flatMap((j) =>
+      j.travelSections.map((s) => ({ trainNumber: s.trainNumber, from: s.departureStation.code, to: s.arrivalStation.code })),
+    );
+    return this.routes(legs, date).catch(() => undefined);
   }
 }
