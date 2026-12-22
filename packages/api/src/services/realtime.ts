@@ -5,6 +5,7 @@
 import { CpApiError, type CpClient } from "../cp/client.js";
 import type { CpMessage, CpStationStop, CpStationTimetable, CpSuppression, CpTrainStop, CpTrainTimetable } from "../cp/types.js";
 import { notFound } from "../lib/errors.js";
+import { reservationRequired } from "../lib/service.js";
 import { stripHtml } from "../lib/text.js";
 import { addDays, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
 import type { Station } from "./stations.js";
@@ -30,6 +31,8 @@ export interface TrainView {
   trainNumber: number;
   date: string;
   service: { code: string; name: string };
+  /** A seat reservation is required on this train (Alfa Pendular, Intercidades). */
+  reservationRequired: boolean;
   origin: { code: string; name: string } | null;
   destination: { code: string; name: string } | null;
   status: TrainStatus;
@@ -56,6 +59,8 @@ export interface TrainView {
 export interface BoardEntry {
   trainNumber: number;
   service: { code: string; name: string };
+  /** A seat reservation is required on this train (Alfa Pendular, Intercidades). */
+  reservationRequired: boolean;
   origin: { code: string; name: string };
   destination: { code: string; name: string };
   scheduledTime: string | null;
@@ -177,6 +182,7 @@ export function normalizeTrain(raw: CpTrainTimetable, date: string, realtime = t
     trainNumber: raw.trainNumber,
     date,
     service: cn(raw.serviceCode),
+    reservationRequired: reservationRequired(raw.serviceCode?.code),
     origin: stops[0]?.station ?? null,
     destination: stops.at(-1)?.station ?? null,
     status: ["NOT_STARTED", "IN_TRANSIT", "COMPLETED", "CANCELLED"].includes(status) ? status : "UNKNOWN",
@@ -206,6 +212,7 @@ export function normalizeBoard(
   const entries = (raw.stationStops ?? []).map((s: CpStationStop) => ({
     trainNumber: s.trainNumber,
     service: cn(s.trainService),
+    reservationRequired: reservationRequired(s.trainService?.code),
     origin: cn(s.trainOrigin),
     destination: cn(s.trainDestination),
     scheduledTime: dep ? s.departureTime : s.arrivalTime,

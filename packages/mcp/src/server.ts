@@ -107,6 +107,9 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
         "Lists trains/journeys from one station to another on a given day (today by default), with departure/arrival times, duration, " +
         "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). " +
         "Also tells, per journey, whether a Passe Ferroviário Verde covers it (covered / reservation_required for IC / not_covered). " +
+        "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
+        "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
+        "null when CP's train catalogue does not give it). " +
         "Use returnDate for return-trip options.",
       inputSchema: {
         from: z.string().describe(STATION_DESC),
@@ -144,7 +147,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       title: "Station departures/arrivals board",
       description:
         "Live departures or arrivals board for a station: every train calling there (all services), scheduled vs estimated time, delay, " +
-        "platform and whether it is cancelled. `replacement` names the alternative transport replacing a cancelled train (e.g. a bus); " +
+        "platform and whether it is cancelled, plus `reservationRequired` (true for Alfa Pendular and Intercidades). `replacement` names the alternative transport replacing a cancelled train (e.g. a bus); " +
         "null when CP only marks it suppressed ('Suprimido').",
       inputSchema: {
         station: z.string().describe(STATION_DESC),
@@ -172,7 +175,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       title: "Train status / where is my train",
       description:
         "Realtime status of a train by number: NOT_STARTED / IN_TRANSIT / COMPLETED / CANCELLED, current delay, last station passed, next stop, " +
-        "and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
+        "`reservationRequired` (true for Alfa Pendular and Intercidades), and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
         "alternative transport such as a bus; `replacement` names that transport, null when CP only marks the stop suppressed ('Suprimido')). " +
         "`date` is the day the train leaves its origin. Live fields only exist for the run being tracked now " +
         "(today, or last night's overnight train); for other dates `realtime` is false and only the schedule is returned.",

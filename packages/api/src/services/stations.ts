@@ -107,6 +107,32 @@ export function terminusByStation(trains: CpTrain[]): Map<string, Partial<Record
   return out;
 }
 
+export interface TrainRoute {
+  origin: { code: string; name: string };
+  destination: { code: string; name: string };
+}
+
+/**
+ * Each train number's route (origin and final destination) from CP's train catalogue. CP repeats rows; a number whose
+ * rows disagree on origin or destination (the route varies by day) is left out, since the catalogue has no date to tell which applies.
+ */
+export function routesByTrain(trains: CpTrain[]): Map<number, TrainRoute> {
+  const out = new Map<number, TrainRoute>();
+  const ambiguous = new Set<number>();
+  for (const t of trains) {
+    if (!t.trainOrigin?.code || !t.trainDestination?.code) continue;
+    const route: TrainRoute = {
+      origin: { code: t.trainOrigin.code, name: t.trainOrigin.designation },
+      destination: { code: t.trainDestination.code, name: t.trainDestination.designation },
+    };
+    const known = out.get(t.trainNumber);
+    if (!known) out.set(t.trainNumber, route);
+    else if (known.origin.code !== route.origin.code || known.destination.code !== route.destination.code) ambiguous.add(t.trainNumber);
+  }
+  for (const n of ambiguous) out.delete(n);
+  return out;
+}
+
 export interface NearbyStation extends Station {
   distance_km: number;
 }
@@ -134,6 +160,8 @@ export function nearestStations(
 export class StationDirectory {
   private catalogueCache?: { expires: number; value: StationCatalogue };
   private catalogueInflight?: Promise<StationCatalogue>;
+  private routesCache?: { expires: number; value: Map<number, TrainRoute> };
+  private routesInflight?: Promise<Map<number, TrainRoute>>;
   private regions = new Map<string, string>();
   private cache?: { at: number; stations: Station[]; byCode: Map<string, Station> };
 
@@ -172,6 +200,31 @@ export class StationDirectory {
       this.catalogueInflight = undefined;
     });
     return this.catalogueInflight;
+  }
+
+  /**
+   * Origin and final destination per train number, from CP's train catalogue: one call, cached 24 h (5 min after a
+   * failure). Never throws: when the catalogue is unavailable the map is empty and callers omit the route.
+   */
+  async routes(): Promise<Map<number, TrainRoute>> {
+    if (this.routesCache && Date.now() < this.routesCache.expires) return this.routesCache.value;
+    this.routesInflight ??= this.loadRoutes().finally(() => {
+      this.routesInflight = undefined;
+    });
+    return this.routesInflight;
+  }
+
+  private async loadRoutes(): Promise<Map<number, TrainRoute>> {
+    try {
+      const value = routesByTrain(await this.cp.travel<CpTrain[]>("/trains"));
+      this.routesCache = { expires: Date.now() + TTL_MS, value };
+      return value;
+    } catch (err) {
+      console.warn(`[stations] train catalogue unavailable (${errorMeta(err).name}); train routes omitted`);
+      const value = new Map<number, TrainRoute>();
+      this.routesCache = { expires: Date.now() + DEGRADED_TTL_MS, value };
+      return value;
+    }
   }
 
   private async buildCatalogue(): Promise<StationCatalogue> {
