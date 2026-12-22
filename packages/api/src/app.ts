@@ -41,7 +41,7 @@ export function createApp(deps: AppDeps = {}) {
   const cp = deps.cp ?? new CpClient();
   const stations = new StationDirectory(cp);
   const realtime = new RealtimeService(cp);
-  const journeys = new JourneyService(cp);
+  const journeys = new JourneyService(cp, () => stations.routes());
 
   const app = new Hono();
 

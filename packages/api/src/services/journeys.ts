@@ -1,9 +1,10 @@
 import type { CpClient } from "../cp/client.js";
 import type { CpBasePrice, CpJourney, CpJourneySearchRequest, CpJourneySearchResponse, CpTravelSection } from "../cp/types.js";
+import { reservationRequired } from "../lib/service.js";
 import { centsToEuro } from "../lib/text.js";
 import { addMinutes, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
 import { delayOf, notices } from "./realtime.js";
-import type { Station } from "./stations.js";
+import type { Station, TrainRoute } from "./stations.js";
 
 /** How a Passe Ferroviário Verde (green rail pass) holder can use a train / journey. */
 export type GreenPassCoverage =
@@ -41,6 +42,14 @@ export interface PriceView {
 export interface LegView {
   trainNumber: number;
   service: { code: string; name: string };
+  /** A seat reservation is required on this train (Alfa Pendular, Intercidades). */
+  reservationRequired: boolean;
+  /**
+   * The train's whole route: where it starts and its final destination (what the platform sign shows), which can lie
+   * beyond this leg's `from`/`to`. Null when CP's train catalogue does not give it (unknown or ambiguous number, or unavailable).
+   */
+  origin: { code: string; name: string } | null;
+  destination: { code: string; name: string } | null;
   from: { code: string; name: string };
   to: { code: string; name: string };
   departure: string;
@@ -161,11 +170,14 @@ function legLive(
   };
 }
 
-export function normalizeJourney(j: CpJourney): JourneyView {
+export function normalizeJourney(j: CpJourney, routes?: ReadonlyMap<number, TrainRoute>): JourneyView {
   const sections = j.travelSections;
   const legs: LegView[] = sections.map((s, i) => ({
     trainNumber: s.trainNumber,
     service: { code: s.serviceCode.code, name: s.serviceCode.designation },
+    reservationRequired: reservationRequired(s.serviceCode.code),
+    origin: routes?.get(s.trainNumber)?.origin ?? null,
+    destination: routes?.get(s.trainNumber)?.destination ?? null,
     from: { code: s.departureStation.code, name: s.departureStation.designation },
     to: { code: s.arrivalStation.code, name: s.arrivalStation.designation },
     departure: s.departureTime,
@@ -212,7 +224,11 @@ export interface JourneySearchParams {
 }
 
 export class JourneyService {
-  constructor(private readonly cp: CpClient) {}
+  constructor(
+    private readonly cp: CpClient,
+    /** Train routes (see StationDirectory.routes); legs carry no origin/destination without it. */
+    private readonly routes?: () => Promise<ReadonlyMap<number, TrainRoute>>,
+  ) {}
 
   async search(p: JourneySearchParams): Promise<JourneySearchView> {
     const wholeDay = { startTime: "00:00", endTime: "23:59", limitType: 0 };
@@ -237,14 +253,15 @@ export class JourneyService {
     const after = p.after ?? (p.date === lisbonNow().date ? lisbonNow().time : undefined);
     const keep = (j: JourneyView) => !after || minutesOfDay(j.departure) >= minutesOfDay(after);
 
+    const routes = raw.outwardTrip?.length || raw.returnTrip?.length ? await this.routes?.() : undefined;
     return {
       from: { code: p.from.code, name: p.from.name },
       to: { code: p.to.code, name: p.to.name },
       date: p.date,
       returnDate: p.returnDate ?? null,
       passengers: p.passengers,
-      outward: (raw.outwardTrip ?? []).map(normalizeJourney).filter(keep),
-      return: (raw.returnTrip ?? []).map(normalizeJourney),
+      outward: (raw.outwardTrip ?? []).map((j) => normalizeJourney(j, routes)).filter(keep),
+      return: (raw.returnTrip ?? []).map((j) => normalizeJourney(j, routes)),
       notices: notices(raw.messages),
     };
   }
