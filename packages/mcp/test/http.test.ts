@@ -8,12 +8,13 @@ import { READ_ONLY_TOOLS, fakeApi } from "./helpers.js";
 type Started = Awaited<ReturnType<typeof startHttp>>;
 const running: Started[] = [];
 
-async function start(opts: { readOnly?: boolean; token?: string } = {}) {
+async function start(opts: { readOnly?: boolean; token?: string; probeApi?: () => Promise<void> } = {}) {
   const s = await startHttp({
     createMcpServer: () => createServer(fakeApi(), { readOnly: opts.readOnly }),
     host: "127.0.0.1",
     port: 0,
     token: opts.token,
+    probeApi: opts.probeApi,
   });
   running.push(s);
   return s;
@@ -39,6 +40,24 @@ describe("HTTP transport", () => {
     const res = await fetch(`${url}/healthz`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("serves /readyz: 200 while the API answers, 503 when it does not, without auth", async () => {
+    const up = await start({ token: "secret", probeApi: async () => {} });
+    const ok = await fetch(`${up.url}/readyz`);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ready: true });
+
+    const down = await start({
+      token: "secret",
+      probeApi: async () => {
+        throw new Error("ECONNREFUSED");
+      },
+    });
+    const bad = await fetch(`${down.url}/readyz`);
+    expect(bad.status).toBe(503);
+    expect(await bad.json()).toEqual({ ready: false, error: "API unreachable" });
+    expect((await fetch(`${down.url}/healthz`)).status).toBe(200); // liveness never depends on the API
   });
 
   it("answers initialize + tools/list over Streamable HTTP", async () => {

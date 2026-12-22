@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { logRequestError } from "./log.js";
+import { cachedReady } from "./ready.js";
 
 export interface HttpOptions {
   /** Builds a fresh MCP server per request (stateless mode). */
@@ -12,6 +13,8 @@ export interface HttpOptions {
   port?: number;
   /** When set, `POST /mcp` requires `Authorization: Bearer <token>`. */
   token?: string;
+  /** Resolves when the API container answers (GET /readyz); omitted, the server is ready once it listens. */
+  probeApi?: () => Promise<void>;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -72,9 +75,13 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse, opts: HttpOp
 }
 
 export function createHttpHandlerServer(opts: HttpOptions): Server {
+  const ready = opts.probeApi ? cachedReady(opts.probeApi) : async () => ({ ready: true });
   return createHttpServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0];
     if (path === "/healthz" && (req.method === "GET" || req.method === "HEAD")) return sendJson(res, 200, { ok: true });
+    if (path === "/readyz" && (req.method === "GET" || req.method === "HEAD")) {
+      return void ready().then((r) => sendJson(res, r.ready ? 200 : 503, r));
+    }
     if (path === "/mcp") return void handleMcp(req, res, opts);
     sendJson(res, 404, { error: "Not found" });
   });

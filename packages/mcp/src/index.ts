@@ -18,6 +18,7 @@ if (transport === "stdio") {
     host: process.env.MCP_HTTP_HOST || "127.0.0.1",
     port: Number(process.env.MCP_HTTP_PORT || 8797),
     token: process.env.MCP_HTTP_TOKEN || undefined,
+    probeApi: () => api.ping(),
   });
   console.error(`cp-mcp: MCP server listening on ${http.url}/mcp (streamable HTTP${readOnly ? ", read-only" : ""})`);
   const shutdown = () => {

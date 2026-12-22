@@ -55,6 +55,7 @@ MCP_TRANSPORT=http CP_API_URL=http://127.0.0.1:8787 node packages/mcp/dist/index
 
 - `POST /mcp` is the MCP endpoint. `GET`/`DELETE` return `405`, since there are no sessions or server-initiated streams.
 - `GET /healthz` returns `200 {"ok":true}` and never touches the API or CP.
+- `GET /readyz` (no auth) is 200 when the API container answers its own `/healthz` and 503 when it does not (checked with a 2 s timeout, cached 5 s, 2 s after a failure); it never touches the operator's service, so an upstream outage keeps it ready. Docker healthchecks stay on `/healthz`, so a down API never restarts the MCP container.
 - With `MCP_HTTP_TOKEN` set, `/mcp` requires `Authorization: Bearer <token>` (`/healthz` stays open).
 - The server shuts down gracefully on `SIGTERM`.
 
