@@ -229,9 +229,9 @@ export function normalizeBoard(
 export class RealtimeService {
   constructor(private readonly cp: CpClient) {}
 
-  async train(trainNumber: number, date: string, now: number = Date.now()): Promise<TrainView> {
+  async train(trainNumber: number, date: string, now: number = Date.now(), opts: { timeoutMs?: number } = {}): Promise<TrainView> {
     try {
-      const raw = await this.cp.travel<CpTrainTimetable>(`/trains/${trainNumber}/timetable/${date}`);
+      const raw = await this.cp.travel<CpTrainTimetable>(`/trains/${trainNumber}/timetable/${date}`, opts);
       if (!raw?.trainStops?.length) throw notFound("TRAIN_NOT_FOUND", `Train ${trainNumber} does not run on ${date}.`);
       const live = liveRunDate(raw, now);
       if (date === live) return normalizeTrain(raw, date);

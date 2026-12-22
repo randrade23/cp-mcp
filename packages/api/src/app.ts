@@ -9,6 +9,7 @@ import { isTime, resolveDate } from "./lib/time.js";
 import { JourneyService } from "./services/journeys.js";
 import { RealtimeService } from "./services/realtime.js";
 import { StationDirectory } from "./services/stations.js";
+import { TrainRouteResolver } from "./services/train-routes.js";
 
 export interface AppDeps {
   cp?: CpClient;
@@ -41,7 +42,8 @@ export function createApp(deps: AppDeps = {}) {
   const cp = deps.cp ?? new CpClient();
   const stations = new StationDirectory(cp);
   const realtime = new RealtimeService(cp);
-  const journeys = new JourneyService(cp, () => stations.routes());
+  const trainRoutes = new TrainRouteResolver(stations, realtime);
+  const journeys = new JourneyService(cp, (legs, date) => trainRoutes.routes(legs, date));
 
   const app = new Hono();
 

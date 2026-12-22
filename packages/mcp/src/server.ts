@@ -109,7 +109,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
         "Also tells, per journey, whether a Passe Ferroviário Verde covers it (covered / reservation_required for IC / not_covered). " +
         "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
         "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
-        "null when CP's train catalogue does not give it). " +
+        "null when it cannot be determined). " +
         "Use returnDate for return-trip options.",
       inputSchema: {
         from: z.string().describe(STATION_DESC),
