@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { ApiClient, ApiError } from "./api-client.js";
+import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS } from "./compact.js";
 
 const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
 const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
@@ -28,12 +29,12 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
 }
 
 export interface ServerOptions {
-  /** For agents that only look things up. */
+  /** Compact train searches, without prices. */
   readOnly?: boolean;
 }
 
 const INSTRUCTIONS_READ_ONLY =
-  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards " +
+  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables, live departure boards " +
   "and train position/delay/cancellation status. Times are Portugal local time.";
 
 const INSTRUCTIONS_FULL =
@@ -105,11 +106,16 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       title: "Search trains between two stations",
       description:
         "Lists trains/journeys from one station to another on a given day (today by default), with departure/arrival times, duration, " +
-        "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). " +
+        (readOnly ? "transfers and live delay or cancellation info. " : "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). ") +
         "Also tells, per journey, whether a Passe Ferroviário Verde covers it (covered / reservation_required for IC / not_covered). " +
-        "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
-        "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
-        "null when it cannot be determined). " +
+        (readOnly
+          ? "Each leg carries the train's final `destination` (what the platform sign shows, which can lie beyond the leg's from/to) and " +
+            "`reservationRequired` when a seat reservation is mandatory (Alfa Pendular and Intercidades). A field that is absent is false or unknown. " +
+            `Lists ${DEFAULT_JOURNEYS} journeys from \`after\` on: when there are more, hasMore is true, lastDeparture says when the day's last one leaves and ` +
+            "nextAfter is the `after` that continues the list. For the last train, or the latest ones, pass latest: true. "
+          : "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
+            "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
+            "null when it cannot be determined). ") +
         "Use returnDate for return-trip options.",
       inputSchema: {
         from: z.string().describe(STATION_DESC),
@@ -117,18 +123,36 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
         date: z.string().optional().describe(DATE_DESC),
         after: z.string().optional().describe(TIME_DESC),
         returnDate: z.string().optional().describe("Optional return date, same format as date."),
-        passengers: z.number().int().min(1).max(9).optional().describe("Number of adult passengers for price totals (default 1)."),
-        travelClass: z.enum(["1", "2"]).optional().describe("Only price this class (1 = Conforto/1st, 2 = Turística/2nd). Default both."),
+        ...(!readOnly && {
+          passengers: z.number().int().min(1).max(9).optional().describe("Number of adult passengers for price totals (default 1)."),
+          travelClass: z.enum(["1", "2"]).optional().describe("Only price this class (1 = Conforto/1st, 2 = Turística/2nd). Default both."),
+        }),
         services: z
           .array(z.enum(["U", "R", "IR", "IC", "AP", "INT"]))
           .optional()
           .describe("Restrict to train types: U urban, R regional, IR interregional, IC Intercidades, AP Alfa Pendular, INT international."),
+        ...(readOnly && {
+          limit: z.number().int().min(1).max(MAX_JOURNEYS).optional().describe(`Max journeys (default ${DEFAULT_JOURNEYS}).`),
+          latest: z.boolean().optional().describe("true: the last journeys of the day (still from `after` on) instead of the first."),
+        }),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    (a) =>
-      run(() =>
-        api.get("/journeys", {
+    // The SDK drops arguments the schema above doesn't declare, so each mode only ever sees its own.
+    (a: {
+      from: string;
+      to: string;
+      date?: string;
+      after?: string;
+      returnDate?: string;
+      passengers?: number;
+      travelClass?: "1" | "2";
+      services?: string[];
+      limit?: number;
+      latest?: boolean;
+    }) =>
+      run(async () => {
+        const found = await api.get("/journeys", {
           from: a.from,
           to: a.to,
           date: a.date,
@@ -137,8 +161,9 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           passengers: a.passengers,
           class: a.travelClass,
           services: a.services?.join(","),
-        }),
-      ),
+        });
+        return readOnly ? compactJourneys(found, { limit: a.limit, latest: a.latest }) : found;
+      }),
   );
 
   server.registerTool(
