@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { compactJourneys } from "../src/compact.js";
+import { compactJourneys, withNight } from "../src/compact.js";
 import { createServer } from "../src/server.js";
 import { fakeApi } from "./helpers.js";
 
@@ -146,5 +146,106 @@ describe("search_trains", () => {
     expect(body.outward).toHaveLength(12);
     expect(body.outward[0].prices).toHaveLength(1);
     expect(tool?.inputSchema.properties).toHaveProperty("passengers");
+  });
+});
+
+/** Porto Campanhã to Aveiro as CP filed it: 15763 at 23:50 on the 26th, 15700 at 01:00 under the 27th. */
+const train = (departure: string, arrival: string, trainNumber: number) => ({
+  ...journey(departure),
+  arrival,
+  legs: [{ ...leg(departure), arrival, trainNumber }],
+});
+const dated = (date: string, ...outward: ReturnType<typeof train>[]) => ({ ...search(), date, outward });
+const tonight = dated("2026-12-26", train("23:50", "01:08", 15763));
+const tomorrow = dated("2026-12-27", train("01:00", "02:13", 15700), train("05:31", "06:13", 180));
+type Night = {
+  outward: { departure: string; nextDay?: boolean }[];
+  lastDeparture?: string;
+  nextDayUnchecked?: boolean;
+  hasMore?: boolean;
+};
+const rows = (r: Night) => r.outward.map((j) => [j.departure, j.nextDay ?? false]);
+
+describe("the last trains of a night", () => {
+  it("adds the next date's departures before 04:00, marked, and says the night's last", () => {
+    const r = compactJourneys(withNight(tonight, tomorrow), { latest: true }) as Night;
+    expect(rows(r)).toEqual([
+      ["23:50", false],
+      ["01:00", true],
+    ]);
+    expect(r.lastDeparture).toBe("01:00");
+    expect(r.hasMore).toBeUndefined();
+  });
+
+  it("counts them towards the limit, from the end", () => {
+    const r = compactJourneys(withNight(tonight, tomorrow), { latest: true, limit: 1 }) as Night;
+    expect(rows(r)).toEqual([["01:00", true]]);
+    expect(r).toMatchObject({ lastDeparture: "01:00", hasMore: true });
+  });
+
+  it("leaves the date's list alone when nothing runs after midnight", () => {
+    const r = compactJourneys(withNight(tonight, dated("2026-12-27", train("05:31", "06:13", 180))), { latest: true }) as Night;
+    expect(rows(r)).toEqual([["23:50", false]]);
+    expect(r.lastDeparture).toBe("23:50");
+  });
+
+  it("marks a date's own rows past midnight, listing each once", () => {
+    const day = dated("2026-12-26", train("23:50", "01:08", 15763), train("00:10", "00:40", 9));
+    const r = compactJourneys(withNight(day, dated("2026-12-27", train("00:10", "00:40", 9))), { latest: true }) as Night;
+    expect(rows(r)).toEqual([
+      ["23:50", false],
+      ["00:10", true],
+    ]);
+  });
+
+  it("says so when the next date could not be searched", () => {
+    const r = compactJourneys(withNight(tonight, undefined), { latest: true }) as Night;
+    expect(rows(r)).toEqual([["23:50", false]]);
+    expect(r.nextDayUnchecked).toBe(true);
+  });
+});
+
+describe("search_trains latest, at 23:19 for Campanhã to Aveiro", () => {
+  const ask = async (args: Record<string, unknown>, second: () => unknown = () => tomorrow) => {
+    const api = fakeApi();
+    api.get.mockImplementationOnce(async () => tonight).mockImplementationOnce(async () => second());
+    const server = createServer(api, { readOnly: true });
+    const client = new Client({ name: "test", version: "0.0.0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const res = await client.callTool({
+      name: "search_trains",
+      arguments: { from: "94-2006", to: "94-38000", date: "2026-12-26", after: "23:19", ...args },
+    });
+    expect(res.isError).toBeFalsy();
+    return { api, body: JSON.parse((res.content as { text: string }[])[0]!.text) as Night };
+  };
+
+  it("searches the next date from midnight and answers with 01:00 as the last", async () => {
+    const { api, body } = await ask({ latest: true });
+    expect(api.get).toHaveBeenNthCalledWith(
+      2,
+      "/journeys",
+      expect.objectContaining({ from: "94-2006", to: "94-38000", date: "2026-12-27", after: "00:00" }),
+    );
+    expect(rows(body)).toEqual([
+      ["23:50", false],
+      ["01:00", true],
+    ]);
+    expect(body.lastDeparture).toBe("01:00");
+  });
+
+  it("answers for the date when the second search fails", async () => {
+    const { body } = await ask({ latest: true }, () => {
+      throw new Error("upstream");
+    });
+    expect(body).toMatchObject({ lastDeparture: "23:50", nextDayUnchecked: true });
+  });
+
+  it("searches only the date asked without latest", async () => {
+    const { api, body } = await ask({});
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(rows(body)).toEqual([["23:50", false]]);
+    expect(body.lastDeparture).toBeUndefined();
   });
 });
