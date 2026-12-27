@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { ApiClient, ApiError } from "./api-client.js";
-import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS } from "./compact.js";
+import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS, NIGHT_ENDS, withNight } from "./compact.js";
 
 const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
 const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
@@ -40,6 +40,31 @@ const INSTRUCTIONS_READ_ONLY =
 const INSTRUCTIONS_FULL =
   "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards, " +
   "and train position/delay/cancellation status. Times are Portugal local time.";
+
+const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The same search on the dates after the ones the API resolved (`found` echoes them), from midnight on. Undefined
+ * when that fails: the date asked for is still answered.
+ */
+async function nextDate(
+  api: ApiClient,
+  query: Record<string, string | number | undefined>,
+  found: unknown,
+): Promise<unknown> {
+  const { date, returnDate } = (found ?? {}) as { date?: unknown; returnDate?: unknown };
+  if (typeof date !== "string") return undefined;
+  try {
+    return await api.get("/journeys", {
+      ...query,
+      date: dayAfter(date),
+      returnDate: typeof returnDate === "string" ? dayAfter(returnDate) : undefined,
+      after: "00:00",
+    });
+  } catch {
+    return undefined;
+  }
+}
 
 export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServer {
   const readOnly = opts.readOnly ?? false;
@@ -112,7 +137,11 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           ? "Each leg carries the train's final `destination` (what the platform sign shows, which can lie beyond the leg's from/to) and " +
             "`reservationRequired` when a seat reservation is mandatory (Alfa Pendular and Intercidades). A field that is absent is false or unknown. " +
             `Lists ${DEFAULT_JOURNEYS} journeys from \`after\` on: when there are more, hasMore is true, lastDeparture says when the day's last one leaves and ` +
-            "nextAfter is the `after` that continues the list. For the last train, or the latest ones, pass latest: true. "
+            "nextAfter is the `after` that continues the list; all three are about that calendar date only. For the last train, or the " +
+            "latest ones, pass latest: true: it also lists the trains leaving after midnight that night, before " +
+            `${NIGHT_ENDS}, marked nextDay: true (they leave on the following date: say so), and lastDeparture is the night's last. ` +
+            "nextDayUnchecked: true means those could not be checked. Between midnight and " +
+            `${NIGHT_ENDS}, the current night's remaining trains are today's early ones: search without latest. `
           : "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
             "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
             "null when it cannot be determined). ") +
@@ -133,7 +162,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           .describe("Restrict to train types: U urban, R regional, IR interregional, IC Intercidades, AP Alfa Pendular, INT international."),
         ...(readOnly && {
           limit: z.number().int().min(1).max(MAX_JOURNEYS).optional().describe(`Max journeys (default ${DEFAULT_JOURNEYS}).`),
-          latest: z.boolean().optional().describe("true: the last journeys of the day (still from `after` on) instead of the first."),
+          latest: z.boolean().optional().describe("true: the last journeys of that night (still from `after` on, including after midnight) instead of the first."),
         }),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
@@ -152,7 +181,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       latest?: boolean;
     }) =>
       run(async () => {
-        const found = await api.get("/journeys", {
+        const query = {
           from: a.from,
           to: a.to,
           date: a.date,
@@ -161,8 +190,11 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           passengers: a.passengers,
           class: a.travelClass,
           services: a.services?.join(","),
-        });
-        return readOnly ? compactJourneys(found, { limit: a.limit, latest: a.latest }) : found;
+        };
+        const found = await api.get("/journeys", query);
+        if (!readOnly) return found;
+        const night = a.latest ? withNight(found, await nextDate(api, query, found)) : found;
+        return compactJourneys(night, { limit: a.limit, latest: a.latest });
       }),
   );
 

@@ -5,6 +5,11 @@
 
 export const DEFAULT_JOURNEYS = 8;
 export const MAX_JOURNEYS = 200;
+/**
+ * CP files a train that leaves after midnight under the next date. To a rider it is still tonight's, so the last
+ * journeys of a date include the next date's departures before this time, marked `nextDay`.
+ */
+export const NIGHT_ENDS = "04:00";
 
 type Json = Record<string, unknown>;
 
@@ -52,6 +57,38 @@ export interface CompactOptions {
   latest?: boolean;
 }
 
+/**
+ * The search of a date, with the next date's departures before NIGHT_ENDS appended and marked `nextDay`. `next` is the
+ * search of the following date (and, for a return trip, of the day after the return), or undefined when it could not be
+ * had: the answer then says so (`nextDayUnchecked`), since its last journey may not be the night's last.
+ */
+export function withNight(search: unknown, next: unknown): unknown {
+  if (!isObject(search) || !Array.isArray(search.outward)) return search;
+  if (!isObject(next) || !Array.isArray(next.outward)) return { ...search, nextDayUnchecked: true };
+  return {
+    ...search,
+    outward: nightOf(list(search.outward), list(next.outward)),
+    return: nightOf(list(search.return), list(next.return)),
+  };
+}
+
+const identity = (j: Json) => JSON.stringify([departureOf(j), j.arrival, list(j.legs).map((l) => l.trainNumber)]);
+
+/**
+ * A date's rows followed by the next date's early ones. A date's own list can already run past midnight (a departure
+ * earlier than the one before it): those rows are marked too, and not listed a second time.
+ */
+function nightOf(day: Json[], next: Json[]): Json[] {
+  const found = day.findIndex((j, i) => i > 0 && (departureOf(j) ?? "") < (departureOf(day[i - 1]) ?? ""));
+  const wrap = found === -1 ? day.length : found;
+  const past = day.slice(wrap).map((j) => ({ ...j, nextDay: true }));
+  const listed = new Set(past.map(identity));
+  const early = next
+    .filter((j) => (departureOf(j) ?? NIGHT_ENDS) < NIGHT_ENDS && !listed.has(identity(j)))
+    .map((j) => ({ ...j, nextDay: true }));
+  return [...day.slice(0, wrap), ...past, ...early];
+}
+
 /** The API's journey search (`GET /journeys`) as the read-only server answers it. */
 export function compactJourneys(search: unknown, { limit = DEFAULT_JOURNEYS, latest = false }: CompactOptions = {}): unknown {
   if (!isObject(search) || !Array.isArray(search.outward)) return search;
@@ -62,6 +99,10 @@ export function compactJourneys(search: unknown, { limit = DEFAULT_JOURNEYS, lat
 
   const { from, to, date, returnDate, notices } = search;
   const result: Json = { from, to, date, ...(returnDate ? { returnDate } : {}) };
+  // The latest list ends with the night's last departure: said outright, as it can be one of the next date's.
+  const last = latest ? departureOf(out.rows.at(-1)) : undefined;
+  if (last !== undefined) result.lastDeparture = last;
+  if (search.nextDayUnchecked === true) result.nextDayUnchecked = true;
   if (out.omitted > 0 || ret.omitted > 0) {
     result.hasMore = true;
     if (out.omitted > 0 && !latest) {
