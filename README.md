@@ -59,6 +59,22 @@ MCP_TRANSPORT=http CP_API_URL=http://127.0.0.1:8787 node packages/mcp/dist/index
 - With `MCP_HTTP_TOKEN` set, `/mcp` requires `Authorization: Bearer <token>` (`/healthz` stays open).
 - The server shuts down gracefully on `SIGTERM`.
 
+### Service notices
+
+`notices` in a train search, a board or a train's status are CP's own messages, after the ones kept by hand in `packages/api/src/services/notices-data.ts` for what those may not say (a strike, a closure). To add one, append an entry:
+
+```ts
+{
+  id: "greve-exemplo",
+  sourceUrl: "https://…",      // where it was announced
+  publishedAt: "2026-12-18",
+  text: "Greve … das 20h00 de … às 06h00 de …",   // Portuguese, our own words, at most 200 characters
+  period: { from: "2026-12-31T20:00", until: "2027-01-01T06:00" },   // Lisbon time
+}
+```
+
+Answers about a date the period touches carry it. It expires at `until` with nothing to deploy. unir-mcp, metroporto-mcp and stcp-mcp take the same `period`.
+
 ### Read-only mode
 
 `MCP_READONLY=1` (works with both transports) registers only `find_stations`, `find_stations_near`, `list_stations`, `search_trains`, `get_station_board` and `get_train_status`. `search_trains` answers in a compact form.

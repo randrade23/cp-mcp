@@ -7,6 +7,7 @@ import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS, NIGHT_ENDS, withNight 
 const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
 const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
 const TIME_DESC = 'Only show trains from this time on, "HH:mm". Defaults to now when the date is today; pass "00:00" for the whole day.';
+const NOTICES_DESC = "notices: announcements such as a strike or a closure: tell the user; the trains listed may not run.";
 
 function ok(data: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data) }] };
@@ -145,7 +146,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           : "Each leg carries `reservationRequired` (true for Alfa Pendular and Intercidades: a seat reservation is mandatory) and the train's " +
             "whole route as `origin` and `destination` (the final destination the platform sign shows, which can lie beyond the leg's from/to; " +
             "null when it cannot be determined). ") +
-        "Use returnDate for return-trip options.",
+        "Use returnDate for return-trip options. " +
+        NOTICES_DESC,
       inputSchema: {
         from: z.string().describe(STATION_DESC),
         to: z.string().describe(STATION_DESC),
@@ -205,7 +207,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       description:
         "Live departures or arrivals board for a station: every train calling there (all services), scheduled vs estimated time, delay, " +
         "platform and whether it is cancelled, plus `reservationRequired` (true for Alfa Pendular and Intercidades). `replacement` names the alternative transport replacing a cancelled train (e.g. a bus); " +
-        "null when CP only marks it suppressed ('Suprimido').",
+        "null when CP only marks it suppressed ('Suprimido'). " +
+        NOTICES_DESC,
       inputSchema: {
         station: z.string().describe(STATION_DESC),
         direction: z.enum(["departures", "arrivals"]).optional().describe("Default departures."),
@@ -235,7 +238,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
         "`reservationRequired` (true for Alfa Pendular and Intercidades), and every stop with scheduled and estimated times, platform and per-stop cancellation (suppressed stop = cancelled or replaced by " +
         "alternative transport such as a bus; `replacement` names that transport, null when CP only marks the stop suppressed ('Suprimido')). " +
         "`date` is the day the train leaves its origin. Live fields only exist for the run being tracked now " +
-        "(today, or last night's overnight train); for other dates `realtime` is false and only the schedule is returned.",
+        "(today, or last night's overnight train); for other dates `realtime` is false and only the schedule is returned. " +
+        NOTICES_DESC,
       inputSchema: {
         trainNumber: z.number().int().positive().describe("Train number, e.g. 521"),
         date: z.string().optional().describe(DATE_DESC),
