@@ -7,6 +7,7 @@ import { AppError, badRequest } from "./lib/errors.js";
 import { logRequestError } from "./lib/log.js";
 import { isTime, resolveDate } from "./lib/time.js";
 import { JourneyService } from "./services/journeys.js";
+import { withNotices } from "./services/notices.js";
 import { RealtimeService } from "./services/realtime.js";
 import { StationDirectory } from "./services/stations.js";
 import { TrainRouteResolver } from "./services/train-routes.js";
@@ -137,7 +138,8 @@ export function createApp(deps: AppDeps = {}) {
     async (c) => {
       const q = c.req.valid("query");
       const station = await stations.resolve(c.req.param("station"));
-      return c.json(await realtime.board(station, date(q.date), q.direction, { after: q.after, limit: q.limit }));
+      const day = date(q.date);
+      return c.json(withNotices(await realtime.board(station, day, q.direction, { after: q.after, limit: q.limit }), [day], Date.now()));
     },
   );
 
@@ -149,7 +151,8 @@ export function createApp(deps: AppDeps = {}) {
     zValidator("query", z.object({ date: dateParam }), validationHook),
     async (c) => {
       const { number } = c.req.valid("param");
-      return c.json(await realtime.train(number, date(c.req.valid("query").date)));
+      const day = date(c.req.valid("query").date);
+      return c.json(withNotices(await realtime.train(number, day), [day], Date.now()));
     },
   );
 
@@ -175,22 +178,23 @@ export function createApp(deps: AppDeps = {}) {
     async (c) => {
       const q = c.req.valid("query");
       const [from, to] = await Promise.all([stations.resolve(q.from), stations.resolve(q.to)]);
-      return c.json(
-        await journeys.search({
-          from,
-          to,
-          date: date(q.date),
-          returnDate: q.returnDate ? date(q.returnDate) : undefined,
-          passengers: q.passengers,
-          travelClass: q.class ? (Number(q.class) as 1 | 2) : undefined,
-          services: q.services
-            ?.split(",")
-            .map((s) => s.trim().toUpperCase())
-            .filter(Boolean),
-          after: q.after,
-          lang: q.lang,
-        }),
-      );
+      const day = date(q.date);
+      const returnDay = q.returnDate ? date(q.returnDate) : undefined;
+      const found = await journeys.search({
+        from,
+        to,
+        date: day,
+        returnDate: returnDay,
+        passengers: q.passengers,
+        travelClass: q.class ? (Number(q.class) as 1 | 2) : undefined,
+        services: q.services
+          ?.split(",")
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean),
+        after: q.after,
+        lang: q.lang,
+      });
+      return c.json(withNotices(found, returnDay ? [day, returnDay] : [day], Date.now()));
     },
   );
 
