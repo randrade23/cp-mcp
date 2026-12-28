@@ -23,7 +23,8 @@ services:
       CP_API_URL: http://api:8787
       MCP_HTTP_TOKEN: ${MCP_HTTP_TOKEN:-}
     ports:
-      - "8797:8797"
+      # This machine only. To reach it from elsewhere, set MCP_HTTP_TOKEN and put TLS in front.
+      - "127.0.0.1:8797:8797"
     depends_on:
       api:
         condition: service_healthy
