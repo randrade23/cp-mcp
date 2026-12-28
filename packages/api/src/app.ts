@@ -51,7 +51,7 @@ export function parseDate(input: string | undefined): string {
   }
 }
 
-export function createApp(deps: AppDeps = {}) {
+export function createApp(deps: AppDeps = {}): Hono {
   const cp = deps.cp ?? new CpClient();
   const stations = new StationDirectory(cp);
   const realtime = new RealtimeService(cp);
