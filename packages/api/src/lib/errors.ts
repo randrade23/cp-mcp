@@ -1,7 +1,9 @@
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+
 /** Errors our API returns to callers, mapped to HTTP status codes by the app. */
 export class AppError extends Error {
   constructor(
-    readonly status: 400 | 402 | 404 | 409 | 422 | 502 | 503,
+    readonly status: ContentfulStatusCode,
     readonly code: string,
     message: string,
     readonly details?: Record<string, unknown>,

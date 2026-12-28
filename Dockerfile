@@ -38,13 +38,13 @@ COPY --from=build /out/api/dist ./dist
 EXPOSE 8787
 CMD ["dist/server.js"]
 
-# ---- server: read-only MCP server over Streamable HTTP ----
+# ---- server: MCP server over Streamable HTTP ----
 FROM gcr.io/distroless/nodejs22-debian12:nonroot AS server
 LABEL org.opencontainers.image.title="cp-mcp-server" \
       org.opencontainers.image.description="Read-only MCP server (Streamable HTTP) for CP - Comboios de Portugal (unofficial)" \
       org.opencontainers.image.source="https://github.com/randrade23/cp-mcp" \
       org.opencontainers.image.licenses="MIT"
-ENV NODE_ENV=production MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=8797 MCP_READONLY=1
+ENV NODE_ENV=production MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=8797
 WORKDIR /app
 COPY --from=build /out/mcp/package.json ./package.json
 COPY --from=build /out/mcp/node_modules ./node_modules

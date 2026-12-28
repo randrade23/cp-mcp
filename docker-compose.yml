@@ -1,4 +1,4 @@
-# Local stack: the REST API plus the read-only MCP server (Streamable HTTP on :8797).
+# Local stack: the REST API plus the MCP server (Streamable HTTP on :8797).
 services:
   api:
     build:

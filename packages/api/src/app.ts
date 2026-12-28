@@ -16,22 +16,34 @@ export interface AppDeps {
   cp?: CpClient;
   /** Optional shared secret; when set, requests must send `Authorization: Bearer <token>`. */
   apiToken?: string;
+  /** Adds routes of another project's own, behind the same token, error answers and CP guard. */
+  extend?: (app: Hono, services: AppServices) => void;
 }
 
-const dateParam = z.string().optional();
+/** What an extension shares with the app's own routes. */
+export interface AppServices {
+  cp: CpClient;
+  stations: StationDirectory;
+  realtime: RealtimeService;
+}
+
+/** An optional date; pass the value to `parseDate`. */
+export const dateParam = z.string().optional();
 const timeParam = z
   .string()
   .refine(isTime, "Expected HH:mm")
   .optional();
 
-const validationHook = (result: { success: boolean; error?: unknown }, c: Context) => {
+/** For `zValidator`: answers 400 VALIDATION_ERROR. */
+export const validationHook = (result: { success: boolean; error?: unknown }, c: Context) => {
   if (!result.success) {
     const issues = (result.error as z.ZodError).issues.map((i) => ({ path: i.path.join("."), message: i.message }));
     return c.json({ error: { code: "VALIDATION_ERROR", message: "Invalid request.", details: { issues } } }, 400);
   }
 };
 
-function date(input: string | undefined): string {
+/** "today", "tomorrow" or YYYY-MM-DD as a date in Portugal; 400 INVALID_DATE otherwise. */
+export function parseDate(input: string | undefined): string {
   try {
     return resolveDate(input);
   } catch (e) {
@@ -39,7 +51,7 @@ function date(input: string | undefined): string {
   }
 }
 
-export function createApp(deps: AppDeps = {}) {
+export function createApp(deps: AppDeps = {}): Hono {
   const cp = deps.cp ?? new CpClient();
   const stations = new StationDirectory(cp);
   const realtime = new RealtimeService(cp);
@@ -138,7 +150,7 @@ export function createApp(deps: AppDeps = {}) {
     async (c) => {
       const q = c.req.valid("query");
       const station = await stations.resolve(c.req.param("station"));
-      const day = date(q.date);
+      const day = parseDate(q.date);
       return c.json(withNotices(await realtime.board(station, day, q.direction, { after: q.after, limit: q.limit }), [day], Date.now()));
     },
   );
@@ -151,7 +163,7 @@ export function createApp(deps: AppDeps = {}) {
     zValidator("query", z.object({ date: dateParam }), validationHook),
     async (c) => {
       const { number } = c.req.valid("param");
-      const day = date(c.req.valid("query").date);
+      const day = parseDate(c.req.valid("query").date);
       return c.json(withNotices(await realtime.train(number, day), [day], Date.now()));
     },
   );
@@ -178,8 +190,8 @@ export function createApp(deps: AppDeps = {}) {
     async (c) => {
       const q = c.req.valid("query");
       const [from, to] = await Promise.all([stations.resolve(q.from), stations.resolve(q.to)]);
-      const day = date(q.date);
-      const returnDay = q.returnDate ? date(q.returnDate) : undefined;
+      const day = parseDate(q.date);
+      const returnDay = q.returnDate ? parseDate(q.returnDate) : undefined;
       const found = await journeys.search({
         from,
         to,
@@ -197,6 +209,8 @@ export function createApp(deps: AppDeps = {}) {
       return c.json(withNotices(found, returnDay ? [day, returnDay] : [day], Date.now()));
     },
   );
+
+  deps.extend?.(app, { cp, stations, realtime });
 
   return app;
 }

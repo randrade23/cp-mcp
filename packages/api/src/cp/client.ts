@@ -17,6 +17,8 @@ export class CpApiError extends Error {
 export interface CpRequestOptions {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
+  /** Sent besides the gateway's own headers. */
+  headers?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -35,11 +37,12 @@ export class CpClient {
   }
 
   travel<T>(path: string, opts: CpRequestOptions = {}): Promise<T> {
-    return this.json<T>(path, opts);
+    return this.json<T>("travel", path, opts);
   }
 
-  private async json<T>(path: string, opts: CpRequestOptions): Promise<T> {
-    const res = await this.raw(path, opts, "application/json");
+  /** The JSON answer of one of the gateway's services (see `CP_SERVICES`). */
+  async json<T>(service: string, path: string, opts: CpRequestOptions = {}): Promise<T> {
+    const res = await this.raw(service, path, opts, "application/json");
     const text = await res.text();
     if (!text) return undefined as T;
     try {
@@ -49,19 +52,23 @@ export class CpClient {
     }
   }
 
-  private async raw(path: string, opts: CpRequestOptions, accept: string): Promise<Response> {
+  /** Every call to CP goes through here, and so through the guard. Throws unless the answer is a success. */
+  async raw(service: string, path: string, opts: CpRequestOptions, accept: string): Promise<Response> {
     const cfg = await this.loadConfig();
+    const target = cfg.services[service];
+    if (!target) throw new Error(`No CP gateway config for the service "${service}".`);
     const headers: Record<string, string> = {
       Accept: accept,
       "User-Agent": USER_AGENT,
-      "X-Api-Key": cfg.travelApiKey,
+      "X-Api-Key": target.key,
       "x-cp-connect-id": cfg.connectId,
       "x-cp-connect-secret": cfg.connectSecret,
+      ...opts.headers,
     };
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
     await this.guard.acquire();
-    const res = await this.fetchImpl(cfg.travelApiUrl + path, {
+    const res = await this.fetchImpl(target.url + path, {
       method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -83,7 +90,7 @@ export class CpClient {
         const paused = this.guard.gatewayFailed(res.status, retryAfter);
         if (paused) throw paused;
       } else this.guard.answered();
-      const msg = b.message || b.description || `CP travel API ${res.status} on ${path}`;
+      const msg = b.message || b.description || `CP ${service} API ${res.status} on ${path}`;
       throw new CpApiError(res.status, b.error, msg.trim(), body);
     }
     this.guard.answered();

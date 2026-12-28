@@ -2,9 +2,11 @@
 
 An unofficial MCP server for **CP – Comboios de Portugal**. It can:
 
-- search trains between two stations on a day, with prices
+- search trains between two stations on a day, with prices if you want them
 - show live departure and arrival boards
 - report where a train is, how late it is and whether it's cancelled
+
+It only looks things up: it can't buy or reserve anything.
 
 ```
 agent ──MCP/stdio or HTTP──▶ packages/mcp ──HTTP──▶ packages/api ──HTTPS──▶ CP API gateway (private)
@@ -75,9 +77,29 @@ MCP_TRANSPORT=http CP_API_URL=http://127.0.0.1:8787 node packages/mcp/dist/index
 
 Answers about a date the period touches carry it. It expires at `until` with nothing to deploy. unir-mcp, metroporto-mcp and stcp-mcp take the same `period`.
 
-### Read-only mode
+### Prices
 
-`MCP_READONLY=1` (works with both transports) registers only `find_stations`, `find_stations_near`, `list_stations`, `search_trains`, `get_station_board` and `get_train_status`. `search_trains` answers in a compact form.
+`search_trains` answers compactly by default, for a chat assistant: no prices. `MCP_PRICES=1` (works with both transports) gives everything the REST API returns, with prices per class, and lets the caller set `passengers` and `travelClass`.
+
+### Extend it
+
+Both packages can be imported by another project that adds routes and tools of its own. Install them from git at a fixed commit (pnpm builds them on install, so list them in `onlyBuiltDependencies`):
+
+```json
+"@cp-mcp/api": "git+https://github.com/randrade23/cp-mcp.git#<commit>&path:/packages/api",
+"@cp-mcp/mcp": "git+https://github.com/randrade23/cp-mcp.git#<commit>&path:/packages/mcp"
+```
+
+```ts
+// API: own routes, behind the same token, error answers and CP limiter.
+startApi(createApp({ extend: (app, { cp, stations, realtime }) => app.get("/mine", …) }));
+
+// MCP server: own tools.
+const createMcpServer = () => createServer(api, { extend: (server) => server.registerTool("mine", …), extraInstructions: "…" });
+await runMcp({ name: "my-mcp", api, createMcpServer });
+```
+
+`CpClient.json` and `CpClient.raw` call any of the gateway's services named in the list given to `createConfigLoader` (`CP_SERVICES` by default). Two copies of the API each keep their own count of calls to CP: if both run behind one address, lower `CP_API_MAX_RPS` and `CP_API_BURST` in both.
 
 ### Docker
 
@@ -86,11 +108,11 @@ The `Dockerfile` has two targets, both on distroless Node 22 (non-root):
 | Target | Image | Port | Defaults |
 |---|---|---|---|
 | `api` | `ghcr.io/randrade23/cp-mcp-api` | 8787 | `HOST=0.0.0.0`; healthcheck path `/healthz` |
-| `server` | `ghcr.io/randrade23/cp-mcp-server` | 8797 | `MCP_TRANSPORT=http`, `MCP_HTTP_HOST=0.0.0.0`, `MCP_READONLY=1`; needs `CP_API_URL` |
+| `server` | `ghcr.io/randrade23/cp-mcp-server` | 8797 | `MCP_TRANSPORT=http`, `MCP_HTTP_HOST=0.0.0.0`; needs `CP_API_URL` |
 
 ```bash
-docker compose up -d --build      # api + read-only MCP server; only :8797 is published
-node scripts/smoke.mjs http://localhost:8797/mcp   # asserts the read-only tool set, calls no tool
+docker compose up -d --build      # api + MCP server; only :8797 is published
+node scripts/smoke.mjs http://localhost:8797/mcp   # asserts the tool set, calls no tool
 docker compose down
 ```
 
@@ -102,7 +124,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 |---|---|---|
 | `PORT`, `HOST` | api | `8787`, `127.0.0.1` |
 | `CP_API_TOKEN` | api + mcp | unset; when set, the API requires `Authorization: Bearer …` |
-| `CP_TRAVEL_API_KEY`, `CP_CONNECT_ID`, `CP_CONNECT_SECRET`, `CP_*_API_URL` | api | loaded at runtime from `cp.pt/fe-config.json`; the keys are not stored in this repo. If that file is unreachable, set all three keys. |
+| `CP_TRAVEL_API_KEY`, `CP_CONNECT_ID`, `CP_CONNECT_SECRET`, `CP_TRAVEL_API_URL` | api | loaded at runtime from `cp.pt/fe-config.json`; the keys are not stored in this repo. If that file is unreachable, set all three keys. |
 | `CP_API_MAX_RPS` | api | `0.5`: sustained calls per second to CP, shared by every tool and every user |
 | `CP_API_BURST` | api | `40`: calls allowed at once before the sustained rate applies |
 | `CP_API_COOLDOWN_SECONDS` | api | `600`: how long to stop calling CP after it refuses a call (a `Retry-After` header wins) |
@@ -111,7 +133,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 | `MCP_TRANSPORT` | mcp | `stdio`; or `http` |
 | `MCP_HTTP_HOST`, `MCP_HTTP_PORT` | mcp (http) | `127.0.0.1`, `8797` |
 | `MCP_HTTP_TOKEN` | mcp (http) | unset; when set, `/mcp` requires `Authorization: Bearer …` |
-| `MCP_READONLY` | mcp | unset; `1` turns on read-only mode |
+| `MCP_PRICES` | mcp | unset; `1` makes `search_trains` answer in full, with prices |
 
 ## MCP tools
 
@@ -120,7 +142,7 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 | `find_stations` | Fuzzy station search (accent-insensitive). Each result has `code`, `name`, `latitude`, `longitude` (WGS84) and `lines`. |
 | `find_stations_near` | Nearest stations to a point, by straight-line (haversine) distance. Input: `latitude`, `longitude`, optional `limit` (default 5, max 20) and `max_distance_km`. Each result is a station plus `distance_km` (0.1 km). Callers must take coordinates from another tool (e.g. UNIR `find_stops`) or the user, never guess them. Coordinates come from CP's own `/stations` catalogue, so no extra data file or licence applies. |
 | `list_stations` | The whole CP station catalogue in one call (~460 stations, a large result), cached 24 h. No input. Each station: `code`, `name`, `latitude`, `longitude`, `region` (usually null), `lines` (CP railway line ids) and `lineCount`, and `terminus`: the service classes (`AP`, `IC`, `IR`, `INT`, `R`, `U`, `HIST`) of trains that start or end there, with counts. CP's `/trains` lists only origin and destination, never intermediate stops, so `terminus.classes` is a lower bound of what stops at a station; it is `null` if `/trains` was unavailable. Meant for bulk consumers such as a journey planner scoring hubs, not for answering users: use `find_stations` or `find_stations_near`. |
-| `search_trains` | Trains from A to B on a date (default today, from now on): times, transfers, live delay and cancellation, prices per class (regular and promo), whether the Passe Ferroviário Verde covers the journey, and per leg `reservationRequired` (Alfa Pendular, Intercidades) and the train's whole route, `origin` and `destination` (from CP's train catalogue; for the ~30 train numbers whose catalogue rows disagree by day, such as 15501, from a train-status lookup for that train and date, cached for the rest of the day and bounded by the CP rate limiter and a 3 s deadline; `null` when unknown or when that lookup fails). Optional return date. In read-only mode the answer is compact: no prices, no null values or false flags, and 8 journeys at a time (`limit`, up to 200; `latest: true` for the last of the night, which adds the next date's departures before 04:00, marked `nextDay`, and always gives `lastDeparture`; `nextDayUnchecked` if that second search failed), with `hasMore`, `nextAfter` and `lastDeparture` when there are more. |
+| `search_trains` | Trains from A to B on a date (default today, from now on): times, transfers, live delay and cancellation, whether the Passe Ferroviário Verde covers the journey, and per leg `reservationRequired` (Alfa Pendular, Intercidades) and the train's whole route, `origin` and `destination` (from CP's train catalogue; for the ~30 train numbers whose catalogue rows disagree by day, such as 15501, from a train-status lookup for that train and date, cached for the rest of the day and bounded by the CP rate limiter and a 3 s deadline; `null` when unknown or when that lookup fails). Optional return date. With `MCP_PRICES=1`, prices per class too (regular and promo). Without it the answer is compact: no prices, no null values or false flags, and 8 journeys at a time (`limit`, up to 200; `latest: true` for the last of the night, which adds the next date's departures before 04:00, marked `nextDay`, and always gives `lastDeparture`; `nextDayUnchecked` if that second search failed), with `hasMore`, `nextAfter` and `lastDeparture` when there are more. |
 | `get_station_board` | Live departures or arrivals at a station. |
 | `get_train_status` | Where a train is: status, delay, last and next stop, every stop with estimated times, and cancelled or replaced stops. |
 
@@ -148,10 +170,6 @@ A station's board is read from CP once per 30 seconds, from the last half hour, 
 ## Logging
 
 Logs carry metadata only: error name and code, route pattern or MCP tool name, status and duration (JSON lines on stderr). Tool arguments, query strings, request bodies and error messages are never logged, because arguments can contain a user's coordinates. See `packages/api/src/lib/log.ts` and `packages/mcp/src/log.ts`.
-
-## Status / TODO
-
-- [x] Stations, journeys with prices, boards, train status
 
 ## License
 

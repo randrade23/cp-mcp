@@ -3,14 +3,14 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { afterEach, describe, expect, it } from "vitest";
 import { startHttp } from "../src/http.js";
 import { createServer } from "../src/server.js";
-import { READ_ONLY_TOOLS, fakeApi } from "./helpers.js";
+import { TOOLS, fakeApi } from "./helpers.js";
 
 type Started = Awaited<ReturnType<typeof startHttp>>;
 const running: Started[] = [];
 
-async function start(opts: { readOnly?: boolean; token?: string; probeApi?: () => Promise<void> } = {}) {
+async function start(opts: { token?: string; probeApi?: () => Promise<void> } = {}) {
   const s = await startHttp({
-    createMcpServer: () => createServer(fakeApi(), { readOnly: opts.readOnly }),
+    createMcpServer: () => createServer(fakeApi()),
     host: "127.0.0.1",
     port: 0,
     token: opts.token,
@@ -62,16 +62,11 @@ describe("HTTP transport", () => {
 
   it("answers initialize + tools/list over Streamable HTTP", async () => {
     const { url } = await start();
-    expect(await listTools(url)).toEqual(READ_ONLY_TOOLS);
-  });
-
-  it("respects read-only mode", async () => {
-    const { url } = await start({ readOnly: true });
-    expect(await listTools(url)).toEqual(READ_ONLY_TOOLS);
+    expect(await listTools(url)).toEqual(TOOLS);
   });
 
   it("calls a tool over HTTP", async () => {
-    const { url } = await start({ readOnly: true });
+    const { url } = await start();
     const client = new Client({ name: "test", version: "0.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`)));
     const res = await client.callTool({ name: "find_stations", arguments: { query: "Porto" } });
@@ -102,7 +97,7 @@ describe("HTTP transport", () => {
       expect((await fetch(`${url}/mcp`, init)).status).toBe(401);
       expect((await fetch(`${url}/mcp`, { ...init, headers: { ...init.headers, Authorization: "Bearer wrong" } })).status).toBe(401);
       await expect(listTools(url)).rejects.toThrow();
-      expect(await listTools(url, { Authorization: "Bearer s3cret" })).toEqual(READ_ONLY_TOOLS);
+      expect(await listTools(url, { Authorization: "Bearer s3cret" })).toEqual(TOOLS);
     });
 
     it("leaves /healthz open", async () => {

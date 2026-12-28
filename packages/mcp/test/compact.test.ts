@@ -51,7 +51,7 @@ type Out = { outward: { departure: string }[]; return?: unknown[]; hasMore?: boo
 const out = (v: unknown, opts?: Parameters<typeof compactJourneys>[1]) => compactJourneys(v, opts) as Out;
 
 describe("compactJourneys", () => {
-  it("drops prices, nulls and false flags", () => {
+  it("drops prices, sale details, nulls and false flags", () => {
     expect(out(search("07:00"))).toEqual({
       from: { code: "2", name: "A" },
       to: { code: "3", name: "B" },
@@ -119,10 +119,10 @@ describe("compactJourneys", () => {
   });
 });
 
-async function call(readOnly: boolean, args: Record<string, unknown>) {
+async function call(prices: boolean, args: Record<string, unknown>) {
   const api = fakeApi();
   api.get.mockResolvedValue(search(...hours(12)));
-  const server = createServer(api, { readOnly });
+  const server = createServer(api, { prices });
   const client = new Client({ name: "test", version: "0.0.0" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);
@@ -132,8 +132,8 @@ async function call(readOnly: boolean, args: Record<string, unknown>) {
 }
 
 describe("search_trains", () => {
-  it("is compact and takes limit and latest in read-only mode", async () => {
-    const { body, tool } = await call(true, { limit: 200 });
+  it("is compact and takes limit and latest by default", async () => {
+    const { body, tool } = await call(false, { limit: 200 });
     expect(body.outward).toHaveLength(12);
     expect(body.outward[0].prices).toBeUndefined();
     expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["limit", "latest"]));
@@ -141,8 +141,8 @@ describe("search_trains", () => {
     expect(tool?.description).not.toMatch(/price/i);
   });
 
-  it("answers in full outside read-only mode", async () => {
-    const { body, tool } = await call(false, {});
+  it("answers in full with prices on", async () => {
+    const { body, tool } = await call(true, {});
     expect(body.outward).toHaveLength(12);
     expect(body.outward[0].prices).toHaveLength(1);
     expect(tool?.inputSchema.properties).toHaveProperty("passengers");
@@ -209,7 +209,7 @@ describe("search_trains latest, at 23:19 for Campanhã to Aveiro", () => {
   const ask = async (args: Record<string, unknown>, second: () => unknown = () => tomorrow) => {
     const api = fakeApi();
     api.get.mockImplementationOnce(async () => tonight).mockImplementationOnce(async () => second());
-    const server = createServer(api, { readOnly: true });
+    const server = createServer(api);
     const client = new Client({ name: "test", version: "0.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(a), client.connect(b)]);
