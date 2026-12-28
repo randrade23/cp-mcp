@@ -1,4 +1,4 @@
-import { CpGuard, isRefusal, parseRetryAfter } from "../lib/cp-guard.js";
+import { CpGuard, isGatewayFailure, isRefusal, parseRetryAfter } from "../lib/cp-guard.js";
 import { createConfigLoader, type ConfigLoader } from "./config.js";
 
 /** Error returned by the CP gateway. CP errors look like {status, error:"SIV:BSC:5158", message, description}. */
@@ -77,10 +77,16 @@ export class CpClient {
         /* not JSON */
       }
       const b = (typeof body === "object" && body ? body : {}) as { error?: string; message?: string; description?: string };
-      if (isRefusal(res.status, b.error)) throw this.guard.trip(res.status, parseRetryAfter(res.headers.get("retry-after")));
+      const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
+      if (isRefusal(res.status, b.error)) throw this.guard.trip(res.status, retryAfter);
+      if (isGatewayFailure(res.status, b.error)) {
+        const paused = this.guard.gatewayFailed(res.status, retryAfter);
+        if (paused) throw paused;
+      } else this.guard.answered();
       const msg = b.message || b.description || `CP travel API ${res.status} on ${path}`;
       throw new CpApiError(res.status, b.error, msg.trim(), body);
     }
+    this.guard.answered();
     return res;
   }
 }

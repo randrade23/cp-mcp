@@ -103,8 +103,8 @@ The images are built by CI and pushed to GHCR (amd64 and arm64) on pushes to `ma
 | `PORT`, `HOST` | api | `8787`, `127.0.0.1` |
 | `CP_API_TOKEN` | api + mcp | unset; when set, the API requires `Authorization: Bearer …` |
 | `CP_TRAVEL_API_KEY`, `CP_CONNECT_ID`, `CP_CONNECT_SECRET`, `CP_*_API_URL` | api | loaded at runtime from `cp.pt/fe-config.json`; the keys are not stored in this repo. If that file is unreachable, set all three keys. |
-| `CP_API_MAX_RPS` | api | `4`: sustained calls per second to CP, shared by every tool |
-| `CP_API_BURST` | api | `20`: calls allowed at once before the sustained rate applies |
+| `CP_API_MAX_RPS` | api | `0.5`: sustained calls per second to CP, shared by every tool and every user |
+| `CP_API_BURST` | api | `40`: calls allowed at once before the sustained rate applies |
 | `CP_API_COOLDOWN_SECONDS` | api | `600`: how long to stop calling CP after it refuses a call (a `Retry-After` header wins) |
 | `CP_API_MAX_QUEUE_WAIT_MS` | api | `20000`: a call that would wait longer than this for its turn fails fast instead |
 | `CP_API_URL` | mcp | `http://127.0.0.1:8787` |
@@ -141,7 +141,9 @@ GET    /journeys?from=&to=&date=&returnDate=&passengers=&class=1|2&services=IC,A
 
 ## CP quota and cool-down
 
-CP refuses every call for 10+ minutes after about 200 calls in a burst. A single limiter in front of the API client (`packages/api/src/lib/cp-guard.ts`) queues calls to `CP_API_MAX_RPS`/`CP_API_BURST`. When CP answers 429, or 403 without a CP business code, the guard stops calling CP for the cool-down (`Retry-After` if given, else `CP_API_COOLDOWN_SECONDS`). While it lasts, and when the queue is too long, every tool fails fast with a tool error `CP_UNAVAILABLE` and details `{"retryAfterSeconds": N, "reason": "cooldown" | "rate_limited"}`. The REST API answers `503` with the same body and a `Retry-After` header. Business errors (HTTP 500 with a `SIV:` code) are not refusals. Logs carry the status and the number of seconds only.
+On 14 December 2026 CP refused every call for 10+ minutes, twice, after about 200 calls: once in 7 seconds, once over 3 minutes. The defaults allow about 130 in any 3 minutes. CP's exact limit is not known. A single limiter in front of the API client (`packages/api/src/lib/cp-guard.ts`) queues calls to `CP_API_MAX_RPS`/`CP_API_BURST`. When CP answers 429, or 403 without a CP business code, the guard stops calling CP for the cool-down (`Retry-After` if given, else `CP_API_COOLDOWN_SECONDS`). It does the same after three gateway errors (502, 503, 504) in a row, for 1 minute at first, doubling up to `CP_API_COOLDOWN_SECONDS` while CP keeps failing; after any pause calls start again one at a time. While it lasts, and when the queue is too long, every tool fails fast with a tool error `CP_UNAVAILABLE` and details `{"retryAfterSeconds": N, "reason": "cooldown" | "rate_limited"}`. The REST API answers `503` with the same body and a `Retry-After` header. Business errors (HTTP 500 with a `SIV:` code) are not refusals. Logs carry the status, the number of seconds and the number of calls sent in the last 3 minutes only: read them after a refusal to learn the real limit.
+
+A station's board is read from CP once per 30 seconds, from the last half hour, and shared by everyone who asks for it.
 
 ## Logging
 
