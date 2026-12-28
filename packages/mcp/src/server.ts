@@ -4,8 +4,8 @@ import { z } from "zod";
 import { ApiClient, ApiError } from "./api-client.js";
 import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS, NIGHT_ENDS, withNight } from "./compact.js";
 
-const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
-const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
+export const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
+export const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
 const TIME_DESC = 'Only show trains from this time on, "HH:mm". Defaults to now when the date is today; pass "00:00" for the whole day.';
 const NOTICES_DESC = "notices: announcements such as a strike or a closure: tell the user; the trains listed may not run.";
 
@@ -21,7 +21,8 @@ function fail(err: unknown): CallToolResult {
   return { isError: true, content: [{ type: "text", text: `ERROR: ${err instanceof Error ? err.message : String(err)}` }] };
 }
 
-async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
+/** Runs a tool: its result as JSON text, or a tool error for whatever it throws. */
+export async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
   try {
     return ok(await fn());
   } catch (err) {
@@ -30,17 +31,18 @@ async function run(fn: () => Promise<unknown>): Promise<CallToolResult> {
 }
 
 export interface ServerOptions {
-  /** Compact train searches, without prices. */
-  readOnly?: boolean;
+  /** search_trains answers in full, with prices, passengers and travel class, instead of compactly for a chat assistant. */
+  prices?: boolean;
+  /** Adds tools of another project's own. */
+  extend?: (server: McpServer) => void;
+  /** What the extension's tools are for, added to the server's instructions. */
+  extraInstructions?: string;
 }
 
-const INSTRUCTIONS_READ_ONLY =
-  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables, live departure boards " +
-  "and train position/delay/cancellation status. Times are Portugal local time.";
-
-const INSTRUCTIONS_FULL =
-  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, timetables with prices, live departure boards, " +
-  "and train position/delay/cancellation status. Times are Portugal local time.";
+const instructions = ({ prices, extraInstructions }: ServerOptions) =>
+  "Tools for CP – Comboios de Portugal (Portuguese railways): station lookup, " +
+  `${prices ? "timetables with prices" : "timetables"}, live departure boards and train position/delay/cancellation status. ` +
+  `Times are Portugal local time.${extraInstructions ? ` ${extraInstructions}` : ""}`;
 
 const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
@@ -68,10 +70,10 @@ async function nextDate(
 }
 
 export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServer {
-  const readOnly = opts.readOnly ?? false;
+  const prices = opts.prices ?? false;
   const server = new McpServer(
     { name: "cp-comboios", version: "0.1.0" },
-    { instructions: readOnly ? INSTRUCTIONS_READ_ONLY : INSTRUCTIONS_FULL },
+    { instructions: instructions(opts) },
   );
 
   server.registerTool(
@@ -132,9 +134,9 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
       title: "Search trains between two stations",
       description:
         "Lists trains/journeys from one station to another on a given day (today by default), with departure/arrival times, duration, " +
-        (readOnly ? "transfers and live delay or cancellation info. " : "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). ") +
+        (!prices ? "transfers and live delay or cancellation info. " : "transfers, live delay or cancellation info and ticket prices per class (regular and promo, per passenger and total). ") +
         "Also tells, per journey, whether a Passe Ferroviário Verde covers it (covered / reservation_required for IC / not_covered). " +
-        (readOnly
+        (!prices
           ? "Each leg carries the train's final `destination` (what the platform sign shows, which can lie beyond the leg's from/to) and " +
             "`reservationRequired` when a seat reservation is mandatory (Alfa Pendular and Intercidades). A field that is absent is false or unknown. " +
             `Lists ${DEFAULT_JOURNEYS} journeys from \`after\` on: when there are more, hasMore is true, lastDeparture says when the day's last one leaves and ` +
@@ -154,7 +156,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
         date: z.string().optional().describe(DATE_DESC),
         after: z.string().optional().describe(TIME_DESC),
         returnDate: z.string().optional().describe("Optional return date, same format as date."),
-        ...(!readOnly && {
+        ...(prices && {
           passengers: z.number().int().min(1).max(9).optional().describe("Number of adult passengers for price totals (default 1)."),
           travelClass: z.enum(["1", "2"]).optional().describe("Only price this class (1 = Conforto/1st, 2 = Turística/2nd). Default both."),
         }),
@@ -162,7 +164,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           .array(z.enum(["U", "R", "IR", "IC", "AP", "INT"]))
           .optional()
           .describe("Restrict to train types: U urban, R regional, IR interregional, IC Intercidades, AP Alfa Pendular, INT international."),
-        ...(readOnly && {
+        ...(!prices && {
           limit: z.number().int().min(1).max(MAX_JOURNEYS).optional().describe(`Max journeys (default ${DEFAULT_JOURNEYS}).`),
           latest: z.boolean().optional().describe("true: the last journeys of that night (still from `after` on, including after midnight) instead of the first."),
         }),
@@ -194,7 +196,7 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
           services: a.services?.join(","),
         };
         const found = await api.get("/journeys", query);
-        if (!readOnly) return found;
+        if (prices) return found;
         const night = a.latest ? withNight(found, await nextDate(api, query, found)) : found;
         return compactJourneys(night, { limit: a.limit, latest: a.latest });
       }),
@@ -248,6 +250,8 @@ export function createServer(api: ApiClient, opts: ServerOptions = {}): McpServe
     },
     ({ trainNumber, date }) => run(() => api.get(`/trains/${trainNumber}`, { date })),
   );
+
+  opts.extend?.(server);
 
   return server;
 }

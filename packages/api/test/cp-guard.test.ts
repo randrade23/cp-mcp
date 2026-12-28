@@ -185,7 +185,7 @@ describe("CpClient + guard", () => {
     const cp = mk(fetchImpl, guard(c));
     await expect(cp.travel("/stations")).rejects.toMatchObject({ code: "CP_UNAVAILABLE", details: { retryAfterSeconds: 120 } });
     await expect(cp.travel("/trains")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
-    await expect(cp.travel("/trains/2")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
+    await expect(cp.json("travel", "/journeys", { body: {} })).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

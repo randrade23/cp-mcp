@@ -24,16 +24,13 @@ export class ApiClient {
     if (!res.ok) throw new Error(`API /healthz answered ${res.status}`);
   }
 
-  get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
-    return this.request<T>("GET", withQuery(path, query));
-  }
-
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.fetch(method, path, body);
+  async get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
+    const res = await this.fetch("GET", withQuery(path, query));
     return (await res.json()) as T;
   }
 
-  private async fetch(method: string, path: string, body?: unknown): Promise<Response> {
+  /** Any call to the API; throws an ApiError unless the answer is a success. */
+  async fetch(method: string, path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.token) headers.Authorization = `Bearer ${this.token}`;

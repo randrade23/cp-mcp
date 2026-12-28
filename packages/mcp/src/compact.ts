@@ -1,6 +1,7 @@
 /**
- * The compact journey search, for the read-only server: its reader is a language model, which pays for every character. Leaves out prices, null values and false flags, and lists a few journeys at a
- * time (`limit`), saying when there are more. The full server answers with everything the REST API returns.
+ * The compact journey search, the default: its reader is a language model, which pays for every character.
+ * Leaves out prices and other sale details, null values and false flags, and lists a few journeys at a
+ * time (`limit`), saying when there are more. With MCP_PRICES=1 the server answers with everything the REST API returns.
  */
 
 export const DEFAULT_JOURNEYS = 8;
@@ -13,7 +14,7 @@ export const NIGHT_ENDS = "04:00";
 
 type Json = Record<string, unknown>;
 
-/** Price details of a journey, its `services` (the legs say them) and, of a leg, the route's start. */
+/** Sale details of a journey, its `services` (the legs say them) and, of a leg, the route's start. */
 const JOURNEY_DROPPED = new Set(["prices", "saleableOnline", "bikesAllowed", "wheelchairAccessible", "services"]);
 /** A leg's `greenPass` is summed up by the journey's; `origin` is where the train started, not where it is boarded. */
 const LEG_DROPPED = new Set(["greenPass", "origin"]);
