@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { CpClient } from "../src/cp/client.js";
 import type { CpTrainTimetable } from "../src/cp/types.js";
 import { lisbonToEpoch } from "../src/lib/time.js";
-import { liveRunDate, RealtimeService } from "../src/services/realtime.js";
-import { runningTrain } from "./made-up.js";
+import { BOARD_TTL_MS, liveRunDate, RealtimeService } from "../src/services/realtime.js";
+import { board, runningTrain } from "./made-up.js";
 import { TEST_CONFIG } from "./test-config.js";
 
 // 15 minutes late on the evening of 2026-11-18.
@@ -74,5 +74,56 @@ describe("RealtimeService.train", () => {
     const t = await serviceReturning(overnight).train(702, "2026-11-18", lisbonToEpoch("2026-11-19", "00:30"));
     expect(t.realtime).toBe(true);
     expect(t.status).toBe("IN_TRANSIT");
+  });
+});
+
+describe("RealtimeService.board", () => {
+  const CAMPO_VERDE = { code: "90-180", name: "Campo Verde" } as Parameters<RealtimeService["board"]>[0];
+
+  function setup() {
+    const starts: (string | null)[] = [];
+    let now = lisbonToEpoch("2026-11-18", "20:40");
+    let status = 200;
+    const fetchImpl = (async (url: string) => {
+      starts.push(new URL(url).searchParams.get("start"));
+      return new Response(JSON.stringify(board()), { status });
+    }) as unknown as typeof fetch;
+    const svc = new RealtimeService(new CpClient(fetchImpl, async () => TEST_CONFIG), () => now);
+    const read = (after?: string, date = "2026-11-18", direction: "departures" | "arrivals" = "departures") => svc.board(CAMPO_VERDE, date, direction, { after });
+    return { starts, read, wait: (ms: number) => void (now += ms), answer: (s: number) => void (status = s) };
+  }
+
+  it("asks CP once for questions about the same half hour, and still cuts each at its own time", async () => {
+    const { starts, read } = setup();
+    const [now, at, later] = await Promise.all([read(), read("20:31"), read("20:59")]);
+    expect(starts).toEqual(["20:30"]);
+    const trains = (b: typeof now) => b.entries.map((e) => e.trainNumber);
+    // 5010 leaves at 20:56, expected 21:01; 901 was due at 20:35 but runs 40 min late: both still to come at 20:59.
+    expect(trains(at)).toEqual(expect.arrayContaining([901, 704, 5010]));
+    expect(trains(later)).toEqual(expect.arrayContaining([901, 704, 5010]));
+    expect(trains(await read("21:05"))).not.toContain(5010);
+    expect(starts).toEqual(["20:30", "21:00"]);
+  });
+
+  it("reads again after 30 seconds, and for another day or direction", async () => {
+    const { starts, read, wait } = setup();
+    await read("20:40");
+    wait(BOARD_TTL_MS - 1);
+    await read("20:40");
+    expect(starts).toHaveLength(1);
+    wait(1);
+    await read("20:40");
+    await read("20:40", "2026-11-19");
+    await read("20:40", "2026-11-18", "arrivals");
+    expect(starts).toHaveLength(4);
+  });
+
+  it("does not keep a failure", async () => {
+    const { starts, read, answer } = setup();
+    answer(500);
+    await expect(read("20:40")).rejects.toMatchObject({ name: "CpApiError" });
+    answer(200);
+    expect((await read("20:40")).entries.length).toBeGreaterThan(0);
+    expect(starts).toHaveLength(2);
   });
 });

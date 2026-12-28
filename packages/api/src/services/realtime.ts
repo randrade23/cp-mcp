@@ -226,8 +226,34 @@ export function normalizeBoard(
   return { station: { code: station.code, name: station.name }, date, direction, entries, notices: notices(raw.messages) };
 }
 
+/** How long one reading of a station's board answers everybody who asks for it. */
+export const BOARD_TTL_MS = 30_000;
+
+/** CP is asked from the last half hour, so that questions a few minutes apart are the same call; `board` cuts the rest. */
+const halfHour = (time: string) => `${time.slice(0, 2)}:${time.slice(3) < "30" ? "00" : "30"}`;
+
 export class RealtimeService {
-  constructor(private readonly cp: CpClient) {}
+  private readonly boards = new Map<string, { expires: number; raw: Promise<CpStationTimetable> }>();
+
+  constructor(
+    private readonly cp: CpClient,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** CP's board, shared for BOARD_TTL_MS with whoever asks for the same one, also while it is being read. */
+  private rawBoard(path: string): Promise<CpStationTimetable> {
+    const t = this.now();
+    for (const [k, b] of this.boards) if (b.expires <= t) this.boards.delete(k);
+    const held = this.boards.get(path);
+    if (held) return held.raw;
+    const raw = this.cp.travel<CpStationTimetable>(path);
+    const entry = { expires: t + BOARD_TTL_MS, raw };
+    this.boards.set(path, entry);
+    raw.catch(() => {
+      if (this.boards.get(path) === entry) this.boards.delete(path);
+    });
+    return raw;
+  }
 
   async train(trainNumber: number, date: string, now: number = Date.now(), opts: { timeoutMs?: number } = {}): Promise<TrainView> {
     try {
@@ -253,12 +279,13 @@ export class RealtimeService {
   ): Promise<BoardView> {
     const view = direction === "departures" ? "DEPARTURES" : "ARRIVALS";
     const qs = new URLSearchParams({ view });
-    const after = opts.after ?? (date === lisbonNow().date ? lisbonNow().time : undefined);
-    if (after) qs.set("start", after);
-    const raw = await this.cp.travel<CpStationTimetable>(`/stations/${station.code}/timetable/${date}?${qs}`);
+    const here = lisbonNow(this.now());
+    const after = opts.after ?? (date === here.date ? here.time : undefined);
+    if (after) qs.set("start", halfHour(after));
+    const raw = await this.rawBoard(`/stations/${station.code}/timetable/${date}?${qs}`);
     const board = normalizeBoard(raw, station, date, direction);
     if (after) {
-      // CP returns some trains slightly before `start`; keep those still to come (by estimate) and drop the rest.
+      // CP is asked from before `after`, and returns some trains before that; keep those still to come (by estimate) and drop the rest.
       const cutoff = minutesOfDay(after);
       board.entries = board.entries.filter((e) => {
         const t = e.estimatedTime ?? e.scheduledTime;

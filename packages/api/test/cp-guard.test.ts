@@ -91,7 +91,7 @@ describe("CpGuard cool-down", () => {
     const log = vi.fn();
     guard(clock(), { log }).trip(403);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![0]).toBe("[cp-guard] CP refused a call (status 403); cooling down for 600s");
+    expect(log.mock.calls[0]![0]).toBe("[cp-guard] CP refused a call (status 403, 0 calls in 3 min); cooling down for 600s");
   });
 
   it("classifies refusals", () => {
@@ -108,6 +108,72 @@ describe("CpGuard cool-down", () => {
   });
 });
 
+describe("CpGuard and gateway errors", () => {
+  it("pauses at the third in a row, longer each time CP still fails, up to the cool-down", () => {
+    const c = clock();
+    const g = guard(c);
+    expect([g.gatewayFailed(502), g.gatewayFailed(504)]).toEqual([undefined, undefined]);
+    const pauses = [60, 120, 240, 480, 600, 600].map(() => {
+      const err = g.gatewayFailed(502);
+      const secs = err?.details?.retryAfterSeconds;
+      c.advance(Number(secs) * 1000);
+      return [err?.code, secs];
+    });
+    expect(pauses).toEqual([60, 120, 240, 480, 600, 600].map((s) => ["CP_UNAVAILABLE", s]));
+  });
+
+  it("starts over once CP answers", () => {
+    const g = guard(clock());
+    g.gatewayFailed(502);
+    g.gatewayFailed(502);
+    g.answered();
+    expect([g.gatewayFailed(502), g.gatewayFailed(502)]).toEqual([undefined, undefined]);
+    expect(g.gatewayFailed(502)).toMatchObject({ details: { retryAfterSeconds: 60 } });
+  });
+
+  it("does not lengthen the pause for calls that were already under way", () => {
+    const g = guard(clock());
+    for (let i = 0; i < 10; i++) g.gatewayFailed(502);
+    expect(g.cooldownRemaining()).toBe(60);
+  });
+
+  it("starts again with one call, not a burst", async () => {
+    const c = clock();
+    const g = guard(c);
+    g.trip(429, 30);
+    c.advance(30_000);
+    await g.acquire();
+    expect(c.slept).toEqual([]);
+    await g.acquire();
+    expect(c.slept).toEqual([500]);
+  });
+
+  it("logs the status and how many calls went out in the last 3 minutes", async () => {
+    const c = clock();
+    const log = vi.fn();
+    const g = guard(c, { log });
+    await g.acquire();
+    c.advance(200_000);
+    await g.acquire();
+    await g.acquire();
+    for (let i = 0; i < 3; i++) g.gatewayFailed(502);
+    expect(log.mock.calls.map((x) => x[0])).toEqual([
+      "[cp-guard] CP's gateway failed a call (status 502, 1 in a row, 2 calls in 3 min)",
+      "[cp-guard] CP's gateway failed a call (status 502, 2 in a row, 2 calls in 3 min)",
+      "[cp-guard] CP refused a call (status 502, 2 calls in 3 min); cooling down for 60s",
+    ]);
+  });
+
+  it("by default stays under the 200 calls in 3 minutes that CP refused", async () => {
+    const c = clock();
+    const g = new CpGuard({ ...CP_GUARD_DEFAULTS, now: c.now, sleep: c.sleep, log: () => {} });
+    const start = c.now();
+    let calls = 0;
+    for (; c.now() - start < 180_000; calls++) await g.acquire();
+    expect(calls).toBeLessThan(135);
+  });
+});
+
 describe("CpClient + guard", () => {
   const mk = (fetchImpl: typeof fetch, g: CpGuard) => new CpClient(fetchImpl, async () => TEST_CONFIG, g);
 
@@ -119,6 +185,19 @@ describe("CpClient + guard", () => {
     await expect(cp.travel("/trains")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
     await expect(cp.travel("/trains/2")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops calling after three 502s in a row, but not when CP answers in between", async () => {
+    const replies = [502, 502, 500, 502, 502, 502, 200];
+    const fetchImpl = vi.fn(async () => {
+      const status = replies.shift()!;
+      return new Response(status === 500 ? JSON.stringify({ error: "SIV:SCH:01" }) : "", { status });
+    }) as unknown as typeof fetch;
+    const cp = mk(fetchImpl, guard(clock()));
+    for (let i = 0; i < 5; i++) await expect(cp.travel("/a")).rejects.toMatchObject({ name: "CpApiError" });
+    await expect(cp.travel("/a")).rejects.toMatchObject({ code: "CP_UNAVAILABLE", details: { retryAfterSeconds: 60, reason: "cooldown" } });
+    await expect(cp.travel("/a")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
   });
 
   it("a business error (500 with a SIV code) is not a refusal", async () => {

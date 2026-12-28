@@ -1,12 +1,15 @@
 /**
- * Client-side protection for CP's API, which refuses every call for 10+ minutes after about 200 calls in a burst.
+ * Client-side protection for CP's API, which has refused every call for 10+ minutes after about 200 calls, once in 7 s
+ * and once spread over 3 minutes. Every user shares this one client, so the defaults stay well under that.
  *
  * One guard sits in front of every CP API call (CpClient):
  *  - a token bucket (CP_API_MAX_RPS sustained, CP_API_BURST at once) that queues callers instead of rejecting them;
  *  - a cool-down: once CP refuses a call (see isRefusal), every call fails fast with CP_UNAVAILABLE and
- *    `retryAfterSeconds` until the window passes, without touching CP.
+ *    `retryAfterSeconds` until the window passes, without touching CP;
+ *  - the same after GATEWAY_FAILURES gateway errors (502, 503, 504) in a row: nobody has recorded how CP words a refusal,
+ *    and it may be this. The pause starts short and doubles while CP keeps failing.
  *
- * Logs carry metadata only (status, seconds), never paths, arguments or bodies.
+ * Logs carry metadata only (status, seconds, number of calls), never paths, arguments or bodies.
  */
 
 import { AppError } from "./errors.js";
@@ -25,7 +28,14 @@ export interface CpGuardOptions {
   log?: (line: string) => void;
 }
 
-export const CP_GUARD_DEFAULTS = { maxRps: 4, burst: 20, cooldownSeconds: 600, maxQueueWaitMs: 20_000 } as const;
+export const CP_GUARD_DEFAULTS = { maxRps: 0.5, burst: 40, cooldownSeconds: 600, maxQueueWaitMs: 20_000 } as const;
+
+/** This many gateway errors in a row, with no answer in between, mean CP is not serving us. */
+export const GATEWAY_FAILURES = 3;
+/** The first pause after them; it doubles up to the cool-down while CP keeps failing. */
+export const FIRST_PAUSE_SECONDS = 60;
+/** The period the log counts our calls over. */
+const COUNT_MS = 3 * 60_000;
 
 function positive(raw: string | undefined, fallback: number): number {
   const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
@@ -65,6 +75,9 @@ export function isRefusal(status: number, cpErrorCode: string | undefined): bool
   return false;
 }
 
+/** A gateway error that is not CP's own business error: one may be a hiccup, several in a row are not. */
+export const isGatewayFailure = (status: number, cpErrorCode: string | undefined): boolean => !cpErrorCode && (status === 502 || status === 503 || status === 504);
+
 /** Seconds from a `Retry-After` header (delta seconds or HTTP date), or undefined. */
 export function parseRetryAfter(value: string | null | undefined, nowMs = Date.now()): number | undefined {
   if (!value) return undefined;
@@ -82,6 +95,11 @@ export class CpGuard {
   private tokens: number;
   private stamp: number;
   private coolUntil = 0;
+  /** Gateway errors since CP last answered, and how many pauses they have caused. */
+  private failures = 0;
+  private pauses = 0;
+  /** When the calls of the last COUNT_MS went out. */
+  private sent: number[] = [];
 
   constructor(readonly opts: CpGuardOptions = guardOptionsFromEnv()) {
     this.now = opts.now ?? Date.now;
@@ -116,6 +134,35 @@ export class CpGuard {
       const after = this.cooldownRemaining();
       if (after > 0) throw cpUnavailable(after, "cooldown");
     }
+    this.recentCalls();
+    this.sent.push(this.now());
+  }
+
+  private recentCalls(): number {
+    const from = this.now() - COUNT_MS;
+    this.sent = this.sent.filter((at) => at > from);
+    return this.sent.length;
+  }
+
+  /** CP answered, if only with a business error. */
+  answered(): void {
+    this.failures = 0;
+    this.pauses = 0;
+  }
+
+  /** CP's gateway failed a call. Returns the typed error to throw once that means a pause, else nothing. */
+  gatewayFailed(status: number, retryAfterSeconds?: number): AppError | undefined {
+    // Calls already under way when the pause began say nothing new.
+    const cool = this.cooldownRemaining();
+    if (cool > 0) return cpUnavailable(cool, "cooldown");
+    this.failures++;
+    if (this.failures < GATEWAY_FAILURES) {
+      this.log(`[cp-guard] CP's gateway failed a call (status ${status}, ${this.failures} in a row, ${this.recentCalls()} calls in 3 min)`);
+      return undefined;
+    }
+    // The count is kept, so after the pause one more failure is enough for a longer one.
+    const pause = Math.min(this.opts.cooldownSeconds, FIRST_PAUSE_SECONDS * 2 ** this.pauses++);
+    return this.trip(status, retryAfterSeconds || pause);
   }
 
   /** CP refused a call: stop calling it for `retryAfterSeconds` (or the default cool-down). Returns the typed error to throw. */
@@ -124,7 +171,10 @@ export class CpGuard {
     const until = this.now() + secs * 1000;
     if (until > this.coolUntil) {
       this.coolUntil = until;
-      this.log(`[cp-guard] CP refused a call (status ${status}); cooling down for ${Math.ceil(secs)}s`);
+      // Start again with one call, not a burst.
+      this.tokens = 1;
+      this.stamp = until;
+      this.log(`[cp-guard] CP refused a call (status ${status}, ${this.recentCalls()} calls in 3 min); cooling down for ${Math.ceil(secs)}s`);
     }
     return cpUnavailable(this.cooldownRemaining(), "cooldown");
   }
