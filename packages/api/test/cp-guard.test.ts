@@ -98,7 +98,9 @@ describe("CpGuard cool-down", () => {
     expect(isRefusal(429, undefined)).toBe(true);
     expect(isRefusal(429, "SIV:X:1")).toBe(true);
     expect(isRefusal(403, undefined)).toBe(true);
+    expect(isRefusal(403, "Forbidden")).toBe(true);
     expect(isRefusal(403, "SIV:BSC:1")).toBe(false);
+    expect(isRefusal(403, "WS:RES:120")).toBe(false);
     expect(isRefusal(500, undefined)).toBe(false);
     expect(isRefusal(404, undefined)).toBe(false);
     expect(parseRetryAfter("120")).toBe(120);
@@ -185,6 +187,16 @@ describe("CpClient + guard", () => {
     await expect(cp.travel("/trains")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
     await expect(cp.travel("/trains/2")).rejects.toMatchObject({ code: "CP_UNAVAILABLE" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [503, 3],
+    [403, 1],
+  ])("a gateway's own words in `error` (HTTP %i) are not a CP code: stops after %i", async (status, sent) => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ status, error: "Service Unavailable" }), { status })) as unknown as typeof fetch;
+    const cp = mk(fetchImpl, guard(clock()));
+    for (let i = 0; i < 10; i++) await cp.travel("/a").catch(() => {});
+    expect(fetchImpl).toHaveBeenCalledTimes(sent);
   });
 
   it("stops calling after three 502s in a row, but not when CP answers in between", async () => {

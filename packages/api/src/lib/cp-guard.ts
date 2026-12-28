@@ -71,12 +71,15 @@ export function cpUnavailable(retryAfterSeconds: number, reason: "cooldown" | "r
  */
 export function isRefusal(status: number, cpErrorCode: string | undefined): boolean {
   if (status === 429) return true;
-  if (status === 403) return !cpErrorCode;
+  if (status === 403) return !isCpCode(cpErrorCode);
   return false;
 }
 
+/** CP's own business codes ("SIV:SCH:01", "WS:RES:120"). A gateway's `"error": "Service Unavailable"` is not one. */
+const isCpCode = (error: unknown): boolean => typeof error === "string" && /^(SIV|WS):/.test(error);
+
 /** A gateway error that is not CP's own business error: one may be a hiccup, several in a row are not. */
-export const isGatewayFailure = (status: number, cpErrorCode: string | undefined): boolean => !cpErrorCode && (status === 502 || status === 503 || status === 504);
+export const isGatewayFailure = (status: number, cpErrorCode: string | undefined): boolean => !isCpCode(cpErrorCode) && (status === 502 || status === 503 || status === 504);
 
 /** Seconds from a `Retry-After` header (delta seconds or HTTP date), or undefined. */
 export function parseRetryAfter(value: string | null | undefined, nowMs = Date.now()): number | undefined {
