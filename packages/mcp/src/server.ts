@@ -7,7 +7,7 @@ import { compactJourneys, DEFAULT_JOURNEYS, MAX_JOURNEYS, NIGHT_ENDS, withNight 
 export const DATE_DESC = 'Travel date: "YYYY-MM-DD", "today" or "tomorrow" (Portugal time). Defaults to today.';
 export const STATION_DESC = 'Station name (accents/case ignored, e.g. "Lisboa Oriente", "Porto Campanha", "Coimbra-B") or CP code (e.g. "94-31039").';
 const TIME_DESC = 'Only show trains from this time on, "HH:mm". Defaults to now when the date is today; pass "00:00" for the whole day.';
-const NOTICES_DESC = "notices: announcements such as a strike or a closure: tell the user; the trains listed may not run.";
+const NOTICES_DESC = "notices: announcements such as a strike or a closure: tell the user; the trains listed may not run. textEn: the text in English, when there is one.";
 
 function ok(data: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data) }] };

@@ -15,12 +15,14 @@ export interface Notice {
   publishedAt: string;
   /** Portuguese, in our own words. */
   text: string;
+  /** The same in English, also in our own words. Names of lines, stations and places stay as they are. */
+  textEn: string;
   /** Lisbon wall-clock times, "YYYY-MM-DDTHH:mm": from `from` up to, not including, `until`. */
   period: { from: string; until: string };
 }
 
-/** What answers carry. */
-export type NoticeRef = Pick<Notice, "text" | "sourceUrl" | "publishedAt">;
+/** What answers carry. CP's own messages have only `text`, in Portuguese. */
+export type NoticeRef = Pick<Notice, "text"> & Partial<Pick<Notice, "textEn" | "sourceUrl" | "publishedAt">>;
 
 /** transportai shows no more of a CP notice than this. */
 export const MAX_TEXT = 200;
@@ -35,12 +37,13 @@ export function validateNotices(list: readonly Notice[]): void {
     for (const k of Object.keys(o)) check(allowed.includes(k), `unknown key "${k}" in ${where}`);
   };
   for (const n of list) {
-    keys(n, ["id", "sourceUrl", "publishedAt", "text", "period"], n.id);
+    keys(n, ["id", "sourceUrl", "publishedAt", "text", "textEn", "period"], n.id);
     check(n.id && !ids.has(n.id), `missing or repeated id "${n.id}"`);
     ids.add(n.id);
     check(URL.canParse(n.sourceUrl) && n.sourceUrl.startsWith("https://"), `${n.id}: sourceUrl`);
     check(isLisbonDateTime(`${n.publishedAt}T00:00`), `${n.id}: publishedAt`);
     check(n.text.trim() && n.text.length <= MAX_TEXT, `${n.id}: text must have 1 to ${MAX_TEXT} characters`);
+    check(n.textEn?.trim() && n.textEn.length <= MAX_TEXT, `${n.id}: textEn must have 1 to ${MAX_TEXT} characters`);
     check(n.period, `${n.id}: no period`);
     keys(n.period, ["from", "until"], `${n.id} period`);
     const { from, until } = n.period;
@@ -51,15 +54,15 @@ export function validateNotices(list: readonly Notice[]): void {
 validateNotices(NOTICES);
 
 const epoch = (local: string) => lisbonToEpoch(local.slice(0, 10), local.slice(11));
-const PERIODS = NOTICES.map((n) => ({ ref: { text: n.text, sourceUrl: n.sourceUrl, publishedAt: n.publishedAt }, from: epoch(n.period.from), until: epoch(n.period.until) }));
+const PERIODS = NOTICES.map((n) => ({ ref: { text: n.text, textEn: n.textEn, sourceUrl: n.sourceUrl, publishedAt: n.publishedAt }, from: epoch(n.period.from), until: epoch(n.period.until) }));
 
 /** The notices whose period touches one of these dates and is not over at `now`. */
 export function noticesFor(dates: readonly string[], now: number): NoticeRef[] {
   return PERIODS.filter((p) => p.until > now && dates.some((d) => p.from < lisbonToEpoch(addDays(d, 1), "00:00") && p.until > lisbonToEpoch(d, "00:00"))).map((p) => p.ref);
 }
 
-/** Ours first, then CP's own messages, each text once: CP's answers carry notices as plain strings. */
-export const withNotices = <T extends { notices: string[] }>(answer: T, dates: readonly string[], now: number): T => ({
-  ...answer,
-  notices: [...new Set([...noticesFor(dates, now).map((n) => n.text), ...answer.notices])],
-});
+/** Ours first, then CP's own messages, each text once. */
+export function withNotices<T extends { notices: NoticeRef[] }>(answer: T, dates: readonly string[], now: number): T {
+  const ours = noticesFor(dates, now);
+  return { ...answer, notices: [...ours, ...answer.notices.filter((n) => !ours.some((o) => o.text === n.text))] };
+}

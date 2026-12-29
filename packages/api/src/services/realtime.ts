@@ -8,6 +8,7 @@ import { notFound } from "../lib/errors.js";
 import { reservationRequired } from "../lib/service.js";
 import { stripHtml } from "../lib/text.js";
 import { addDays, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
+import type { NoticeRef } from "./notices.js";
 import type { Station } from "./stations.js";
 
 export type TrainStatus = "NOT_STARTED" | "IN_TRANSIT" | "COMPLETED" | "CANCELLED" | "UNKNOWN";
@@ -53,7 +54,7 @@ export interface TrainView {
   occupancy: number | null;
   durationMinutes: number | null;
   stops: StopView[];
-  notices: string[];
+  notices: NoticeRef[];
 }
 
 export interface BoardEntry {
@@ -78,15 +79,15 @@ export interface BoardView {
   date: string;
   direction: "departures" | "arrivals";
   entries: BoardEntry[];
-  notices: string[];
+  notices: NoticeRef[];
 }
 
 const cn = (x: { code: string; designation: string }) => ({ code: x.code, name: x.designation });
 
-export function notices(messages: CpMessage[] | null | undefined): string[] {
+export function notices(messages: CpMessage[] | null | undefined): NoticeRef[] {
   const out = new Set<string>();
   for (const m of messages ?? []) if (m?.text) out.add(stripHtml(m.text));
-  return [...out].filter(Boolean);
+  return [...out].filter(Boolean).map((text) => ({ text }));
 }
 
 /** CP's designations that only say the stop is suppressed/cancelled: not alternative transport. */

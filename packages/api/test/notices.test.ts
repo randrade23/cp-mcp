@@ -11,8 +11,8 @@ vi.mock("../src/services/notices-data.js", () => {
   const base = { sourceUrl: "https://example.org/n", publishedAt: "2026-12-18" };
   return {
     NOTICES: [
-      { ...base, id: "strike", text: "Greve.", period: { from: "2026-12-31T20:00", until: "2027-01-01T06:00" } },
-      { ...base, id: "works", text: "Obras.", period: { from: "2027-01-01T00:00", until: "2027-01-03T00:00" } },
+      { ...base, id: "strike", text: "Greve.", textEn: "Strike.", period: { from: "2026-12-31T20:00", until: "2027-01-01T06:00" } },
+      { ...base, id: "works", text: "Obras.", textEn: "Works.", period: { from: "2027-01-01T00:00", until: "2027-01-03T00:00" } },
     ],
   };
 });
@@ -39,31 +39,38 @@ function setup(at: string) {
   return async (path: string) => {
     const res = await app.request(path);
     expect(res.status, path).toBe(200);
-    return ((await res.json()) as { notices: string[] }).notices;
+    return ((await res.json()) as { notices: unknown[] }).notices;
   };
 }
 afterEach(() => vi.useRealTimers());
 
 const SEARCH = "/journeys?from=90-110&to=90-140";
 
+const REF = { sourceUrl: "https://example.org/n", publishedAt: "2026-12-18" };
+const STRIKE = { ...REF, text: "Greve.", textEn: "Strike." };
+const WORKS = { ...REF, text: "Obras.", textEn: "Works." };
+/** CP's own messages have no English text. */
+const CP = { text: "Aviso da CP." };
+const CP_WORKS = { text: "Obras." };
+
 describe("notices kept by hand", () => {
   it("come before CP's own on searches, boards and trains of a date they touch, each text once", async () => {
     const get = setup("2026-12-28T12:00:00Z");
     for (const path of [SEARCH, "/stations/90-110/board?", "/trains/702?"]) {
-      expect(await get(`${path}&date=2026-12-30`), path).toEqual(["Aviso da CP.", "Obras."]);
-      expect(await get(`${path}&date=2026-12-31`), path).toEqual(["Greve.", "Aviso da CP.", "Obras."]);
-      expect(await get(`${path}&date=2027-01-01`), path).toEqual(["Greve.", "Obras.", "Aviso da CP."]);
-      expect(await get(`${path}&date=2027-01-02`), path).toEqual(["Obras.", "Aviso da CP."]);
+      expect(await get(`${path}&date=2026-12-30`), path).toEqual([CP, CP_WORKS]);
+      expect(await get(`${path}&date=2026-12-31`), path).toEqual([STRIKE, CP, CP_WORKS]);
+      expect(await get(`${path}&date=2027-01-01`), path).toEqual([STRIKE, WORKS, CP]);
+      expect(await get(`${path}&date=2027-01-02`), path).toEqual([WORKS, CP]);
     }
   });
 
   it("are on a search whose return date they touch", async () => {
-    expect(await setup("2026-12-28T12:00:00Z")(`${SEARCH}&date=2026-12-30&returnDate=2026-12-31`)).toEqual(["Greve.", "Aviso da CP.", "Obras."]);
+    expect(await setup("2026-12-28T12:00:00Z")(`${SEARCH}&date=2026-12-30&returnDate=2026-12-31`)).toEqual([STRIKE, CP, CP_WORKS]);
   });
 
   it("expire at `until`, without a deploy", async () => {
-    expect(await setup("2027-01-01T05:59:00Z")("/trains/702")).toContain("Greve.");
-    expect(await setup("2027-01-01T06:00:00Z")("/trains/702")).not.toContain("Greve.");
+    expect(await setup("2027-01-01T05:59:00Z")("/trains/702")).toContainEqual(STRIKE);
+    expect(await setup("2027-01-01T06:00:00Z")("/trains/702")).not.toContainEqual(STRIKE);
   });
 });
 
@@ -81,6 +88,9 @@ it("refuses mistakes, unknown keys included", () => {
     { publishedAt: "2026-02-30" },
     { text: " " },
     { text: "x".repeat(201) },
+    { textEn: undefined },
+    { textEn: " " },
+    { textEn: "x".repeat(201) },
     { period: undefined },
     { period: { ...good.period, until: good.period.from } },
     { period: { ...good.period, from: "2026-12-31" } },

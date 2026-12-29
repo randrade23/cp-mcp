@@ -3,6 +3,7 @@ import type { CpBasePrice, CpJourney, CpJourneySearchRequest, CpJourneySearchRes
 import { reservationRequired } from "../lib/service.js";
 import { centsToEuro } from "../lib/text.js";
 import { addMinutes, durationMinutes, lisbonNow, minutesOfDay } from "../lib/time.js";
+import type { NoticeRef } from "./notices.js";
 import { delayOf, notices } from "./realtime.js";
 import type { Station, TrainRoute } from "./stations.js";
 import type { LegRef } from "./train-routes.js";
@@ -92,7 +93,7 @@ export interface JourneySearchView {
   passengers: number;
   outward: JourneyView[];
   return: JourneyView[];
-  notices: string[];
+  notices: NoticeRef[];
 }
 
 export function normalizePrices(prices: CpBasePrice[] | null | undefined): PriceView[] {
