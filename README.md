@@ -91,7 +91,7 @@ All the tools only read data.
 
 ## Data sources
 
-Stations, timetables, prices, delays and train positions all come from the online service behind CP's own website. It isn't an open-data source: CP doesn't document it for outside use, we know of no stated permission to use it, and CP can change or block it at any time. If you run this server, you are responsible for checking CP's terms of use.
+Stations, timetables, prices, delays and train positions come live from the same API that [cp.pt](https://www.cp.pt/) uses. CP doesn't publish documentation for it, so it can change without notice.
 
 Service notices are CP's own messages, plus a few that we add by hand.
 
