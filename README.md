@@ -95,6 +95,8 @@ Stations, timetables, prices, delays and train positions come live from the same
 
 Service notices are CP's own messages, plus a few that we add by hand.
 
+**EU open data rules.** [Regulation (EU) 2017/1926](https://eur-lex.europa.eu/eli/reg_del/2017/1926/oj/eng), [updated in 2024](https://eur-lex.europa.eu/eli/reg_del/2024/490/oj/eng), requires transport operators to share timetables and fares, and in stages live delays and cancellations, for others to reuse. Licence terms may restrict that reuse as little as possible. In Portugal, this data is shared through the [National Access Point](https://nap-portugal.imt-ip.pt/nap/home). This server reads CP's data from cp.pt's API, not through the access point.
+
 ## Licence
 
 The code is under the [MIT licence](LICENSE), which doesn't cover CP's data. "CP" and "Comboios de Portugal" are trademarks of CP – Comboios de Portugal, E.P.E., used here only to say what this software works with.
