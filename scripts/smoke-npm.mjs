@@ -32,13 +32,14 @@ try {
   const [pack] = JSON.parse(execFileSync("npm", [
     "pack", "--json", "--pack-destination", temp, resolve("npm"),
   ], { encoding: "utf8" }));
-  assert.deepEqual(pack.files.map(({ path }) => path).sort(), ["LICENSE", "dist/index.js", "package.json"]);
+  assert.deepEqual(pack.files.map(({ path }) => path).sort(), ["LICENSE", "README.md", "dist/index.js", "package.json"]);
   execFileSync("npm", ["install", "--no-audit", "--no-fund", join(temp, pack.filename)], { cwd: temp, stdio: "inherit" });
 
   async function findStations(client) {
     const result = await client.callTool({ name: "find_stations", arguments: { query: "Lisboa" } });
     assert.equal(result.isError ?? false, false, JSON.stringify(result));
-    assert.match(JSON.stringify(result.content), /Lisboa/);
+    const data = JSON.parse(result.content[0].text);
+    assert(data.stations?.some((place) => /Lisboa/i.test(place.name)), JSON.stringify(data));
   }
   await check({}, process.argv.includes("--live") ? findStations : undefined);
 
