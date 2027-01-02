@@ -36,7 +36,11 @@ The [wiki](https://github.com/randrade23/cp-mcp/wiki) has the architecture, ever
 
 ## Run
 
-You need Git and [Docker](https://docs.docker.com/get-started/get-docker/).
+For an MCP client that supports stdio, use Node.js 22 or later and configure `npx -y @randrade23/cp-mcp` as the command. This starts the server with its bundled API.
+
+### Docker
+
+To run the HTTP setup below, you need Git and [Docker](https://docs.docker.com/get-started/get-docker/).
 
 ```bash
 git clone https://github.com/randrade23/cp-mcp
