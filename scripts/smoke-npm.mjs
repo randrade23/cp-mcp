@@ -7,8 +7,9 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const packageName = "cp-mcp";
-const temp = await mkdtemp(join(tmpdir(), packageName + "-"));
+const packageName = "@randrade23/cp-mcp";
+const commandName = "cp-mcp";
+const temp = await mkdtemp(join(tmpdir(), commandName + "-"));
 const env = { ...process.env, MCP_TRANSPORT: "stdio", CP_API_URL: "", MCP_PRICES: "0" };
 
 async function check(clientEnv, checkTool) {
@@ -16,7 +17,7 @@ async function check(clientEnv, checkTool) {
   try {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
-      args: [join(temp, "node_modules", ".bin", packageName)],
+      args: [join(temp, "node_modules", ".bin", commandName)],
       cwd: temp,
       env: { ...env, ...clientEnv },
     }), { timeout: 10_000 });
@@ -32,6 +33,7 @@ try {
   const [pack] = JSON.parse(execFileSync("npm", [
     "pack", "--json", "--pack-destination", temp, resolve("npm"),
   ], { encoding: "utf8" }));
+  assert.equal(pack.name, packageName);
   assert.deepEqual(pack.files.map(({ path }) => path).sort(), ["LICENSE", "README.md", "dist/index.js", "package.json"]);
   execFileSync("npm", ["install", "--no-audit", "--no-fund", join(temp, pack.filename)], { cwd: temp, stdio: "inherit" });
 
