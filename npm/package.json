@@ -1,5 +1,5 @@
 {
-  "name": "cp-mcp",
+  "name": "@randrade23/cp-mcp",
   "version": "0.1.0",
   "description": "Unofficial cp-mcp server for public transport",
   "type": "module",
